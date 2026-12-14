@@ -13,6 +13,7 @@ from xgpu.audit.service import record_audit
 from xgpu.auth.deps import get_current_active_user
 from xgpu.authz.guards import load_editable, load_readable, load_removable
 from xgpu.authz.policy import SERVERS, visible
+from xgpu.compute.drain import drain_active_attempts
 from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.live import present_server, present_servers
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType
@@ -30,9 +31,6 @@ from xgpu.compute.schemas import (
 from xgpu.db import get_db
 from xgpu.events.outbox import emit, server_topic
 from xgpu.identity.models import User
-from xgpu.jobs import service as job_service
-from xgpu.jobs.domain import ATTEMPT_ACTIVE
-from xgpu.jobs.models import Attempt
 from xgpu.pagination import Page, PageParams, paginate
 
 router = APIRouter(tags=["servers"])
@@ -51,24 +49,6 @@ def _validate_pool_assignment(db: Session, user: User, pool_id: int | None) -> N
     if not can_manage_pool(user, pool):
         raise HTTPException(status_code=403, detail="Not enough permissions to assign servers to this pool")
 
-
-def _drain_active_attempts(db: Session, server: Server, now: datetime, reason: str, grace_seconds: int) -> int:
-    """Request graceful checkpoint preemption on every active attempt running on ``server``."""
-    active = (
-        db.query(Attempt)
-        .filter(Attempt.server_id == server.id, Attempt.status.in_(list(ATTEMPT_ACTIVE)))
-        .order_by(Attempt.id)
-        .with_for_update()
-        .all()
-    )
-    remaining = 0
-    for attempt in active:
-        outcome = job_service.request_graceful_preemption(
-            db, attempt, now, reason, grace_seconds=grace_seconds
-        )
-        if outcome in ("checkpoint_requested", "already_requested"):
-            remaining += 1
-    return remaining
 
 
 def _apply_lifecycle_transition(
@@ -252,7 +232,7 @@ def drain_server(
     now = datetime.utcnow()
     server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
     reason = data.reason or "node drain"
-    remaining = _drain_active_attempts(db, server, now, f"node draining: {reason}", data.grace_seconds)
+    remaining = drain_active_attempts(db, server, now, f"node draining: {reason}", data.grace_seconds)
     target = NodeLifecycleState.DRAINING if remaining > 0 else NodeLifecycleState.MAINTENANCE
     deadline = now + timedelta(seconds=data.grace_seconds) if remaining > 0 else None
     _apply_lifecycle_transition(
@@ -304,7 +284,7 @@ def quarantine_server(
     now = datetime.utcnow()
     server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
     if data.drain_active:
-        _drain_active_attempts(db, server, now, f"node quarantined: {data.reason}", data.grace_seconds)
+        drain_active_attempts(db, server, now, f"node quarantined: {data.reason}", data.grace_seconds)
     _apply_lifecycle_transition(
         db,
         server,
