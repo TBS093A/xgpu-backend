@@ -99,16 +99,21 @@ components, and every operation a page can run must be declared by the same mani
 
 ## 4. API Compatibility Policy
 
-- Core exposes `CORE_API_VERSION` (currently `2.1.0`).
+- Core exposes `CORE_API_VERSION` (`application_v2/xgpu/plugins/contract.py`, currently `2.2.0`:
+  2.1.0 added the `ui` block, 2.2.0 `POST /compute/v1/retire-host` and management-mode changes on
+  import).
 - **MAJOR** bump: breaking changes to manifest schema, capability RPC envelope, or core API.
 - **MINOR** bump: backward-compatible additions (new optional fields, new core endpoints).
 - **PATCH** bump: bug fixes without contract changes.
 - Plugins pin `core_api_range` (typically `>=2.0.0,<3.0.0`); registration is rejected whenever
   the running core version falls outside that range.
 
-## 5. Reference Examples & Test Plugin
+## 5. Reference Manifests & Test Plugin
 
-- `docs/plugins/examples/xgpu-infra.manifest.json`
-- `docs/plugins/examples/xgpu-harness.manifest.json`
-- `docs/plugins/examples/xgpu-test-echo.manifest.json`
+- The real manifests are `plugin.manifest.json` in each plugin repository
+  (`TBS093A/xgpu-plugin-infra`, `TBS093A/xgpu-plugin-harness`, `TBS093A/xgpu-plugin-artex`). Their
+  CI validates them with this repository's `xgpu.plugins` (`develop`), so contract drift fails the
+  plugin's pull request instead of the first install.
+- `application_v2/tests/fixtures/plugin_manifests/` holds contract **fixtures** (a dependency set
+  for the validation tests), not copies of the real manifests.
 - Terraform-free in-memory test plugin: `xgpu.plugins.testing.InMemoryTestPlugin`
