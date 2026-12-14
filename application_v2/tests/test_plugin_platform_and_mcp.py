@@ -407,9 +407,29 @@ def test_plg05_mcp_aggregates_enabled_plugins_enforces_scopes_and_rechecks_on_ca
 # --- INF01: Core External Host Import API ------------------------------------------------------
 
 
+def _enable_infra(api, root) -> None:
+    """Import provenance requires the plugin to be installed and enabled (it declares machines/core_api)."""
+    reg = api.client.post("/plugins/register", json={"manifest": _infra_manifest(), "base_url": "http://infra.local"}, headers=root)
+    assert reg.status_code in (200, 201), reg.text
+    assert api.client.post("/plugins/xgpu-infra/enable", headers=root).status_code == 200
+
+
+def _host(project_id: int | None, uid: str = "local-vm-01", **extra) -> dict:
+    return {
+        "external_plugin_id": "xgpu-infra",
+        "external_uid": uid,
+        "name": "lab-gpu-vm-01",
+        "site": "local-lab",
+        "management_mode": "observe-only",
+        "project_id": project_id,
+        **extra,
+    }
+
+
 def test_inf01_core_host_import_is_idempotent_respects_observe_only_and_preserves_offline(api):
     root = api.login("root", "root-password")
     proj = _project_for(api, root, "inf01")
+    _enable_infra(api, root)
 
     payload = {
         "external_plugin_id": "xgpu-infra",
@@ -441,3 +461,74 @@ def test_inf01_core_host_import_is_idempotent_respects_observe_only_and_preserve
     assert b2["server"]["id"] == b1["server"]["id"]
     assert b2["server"]["external_resource_version"] == "rev-2"
     assert b2["server"]["status"] == "OFFLINE"
+
+
+def test_inf01_import_provenance_is_bound_to_an_enabled_machine_owning_plugin_and_its_scope(api):
+    root = api.login("root", "root-password")
+    proj = _project_for(api, root, "inf01-prov")
+
+    # not installed: nobody can import in its name
+    assert api.client.post("/compute/v1/import-host", json=_host(proj), headers=root).status_code == 403
+
+    _enable_infra(api, root)
+    # servers:write alone no longer lets a credential claim to be xgpu-infra
+    writer = _scoped_sa_headers(api, root, proj, ["servers:write"], name="writer")
+    spoof = api.client.post("/compute/v1/import-host", json=_host(proj), headers=writer)
+    assert spoof.status_code == 403 and "infra:import" in spoof.text
+
+    infra_sa = _scoped_sa_headers(api, root, proj, ["servers:write", "infra:import"], name="infra")
+    ok = api.client.post("/compute/v1/import-host", json=_host(proj), headers=infra_sa)
+    assert ok.status_code == 200, ok.text
+
+    # the plugin is disabled: its provenance is no longer accepted
+    assert api.client.post("/plugins/xgpu-infra/disable", headers=root).status_code == 200
+    assert api.client.post("/compute/v1/import-host", json=_host(proj), headers=infra_sa).status_code == 403
+
+
+def test_inf01_reimport_cannot_take_over_or_move_another_projects_host(api):
+    root = api.login("root", "root-password")
+    proj_a = _project_for(api, root, "inf01-a")
+    proj_b = _project_for(api, root, "inf01-b")
+    _enable_infra(api, root)
+    sa_a = _scoped_sa_headers(api, root, proj_a, ["servers:write", "infra:import"], name="infra-a")
+    sa_b = _scoped_sa_headers(api, root, proj_b, ["servers:write", "infra:import"], name="infra-b")
+
+    created = api.client.post("/compute/v1/import-host", json=_host(proj_a), headers=sa_a)
+    assert created.status_code == 200, created.text
+    server_id = created.json()["server"]["id"]
+
+    # project B's credential re-imports the same (plugin, uid): conflict, the host stays untouched
+    takeover = api.client.post(
+        "/compute/v1/import-host", json=_host(proj_b, name="hijacked", management_mode="managed"), headers=sa_b
+    )
+    assert takeover.status_code == 409
+    # ... also without naming a project (the credential's own project applies)
+    assert api.client.post("/compute/v1/import-host", json=_host(None), headers=sa_b).status_code == 409
+
+    # an admin cannot move it to another project through the import either
+    move = api.client.post("/compute/v1/import-host", json=_host(proj_b), headers=root)
+    assert move.status_code == 409
+
+    server = api.client.get(f"/servers/{server_id}", headers=root)
+    assert server.status_code == 200, server.text
+    assert server.json()["name"] == "lab-gpu-vm-01"
+    assert server.json()["management_mode"] == "observe-only"
+
+
+def test_inf01_reimport_emits_refresh_and_audits_mode_changes_only(api):
+    root = api.login("root", "root-password")
+    proj = _project_for(api, root, "inf01-audit")
+    _enable_infra(api, root)
+
+    assert api.client.post("/compute/v1/import-host", json=_host(proj), headers=root).status_code == 200
+    # a plain re-sync (freshness only) is not audited
+    assert api.client.post("/compute/v1/import-host", json=_host(proj), headers=root).status_code == 200
+    events = api.client.get("/audit/events?action=server.import_updated", headers=root).json()["items"]
+    assert events == []
+
+    promoted = api.client.post("/compute/v1/import-host", json=_host(proj, management_mode="execution"), headers=root)
+    assert promoted.status_code == 200, promoted.text
+    events = api.client.get("/audit/events?action=server.import_updated", headers=root).json()["items"]
+    assert len(events) == 1
+    assert events[0]["before"]["management_mode"] == "observe-only"
+    assert events[0]["after"]["management_mode"] == "execution"

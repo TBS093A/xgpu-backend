@@ -25,3 +25,6 @@ Implements Stage E2 Core platform primitives adhering to ADRs A01–A05 & A07:
 
 5. **INF01 Core Inventory Import Port (`xgpu/compute/import_api.py`)**:
    - Versioned `POST /compute/v1/import-host` API for `xgpu-infra` to upsert discovered VMs/bare-metal hosts idempotently by `(external_plugin_id, external_uid)` without direct DB table writes (ADR A05/A07).
+     - **Provenance is authorized, not claimed:** `external_plugin_id` must name an installed, ENABLED plugin whose manifest declares `data_ownership` of `machines` (`owner: plugin_db`, `sync_via: core_api`), and the credential must hold `<tool_namespace>:import` (e.g. `infra:import`) besides `servers:write`.
+     - **Re-import never crosses tenants:** refreshing an existing `(external_plugin_id, external_uid)` requires write access to the host's own project (a personal host: its owner or an admin) and never moves it to another project (`409`).
+     - Every refresh emits `server.import_refreshed`; changes of name, `management_mode`, status or lifecycle are audited as `server.import_updated` (plain freshness re-syncs are not).
