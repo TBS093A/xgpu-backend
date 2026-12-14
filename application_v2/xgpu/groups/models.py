@@ -6,8 +6,15 @@ from xgpu.identity.models import UserRole
 
 
 class Group(Base):
+    """A stream of work inside an organization: its projects, members and shared resources.
+
+    Organization -> Group -> Project. ``organization_id`` is NULL only for groups created before the
+    hierarchy whose admin owned no organization; such a group waits for an organization owner.
+    """
+
     __tablename__ = "groups"
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True)
     name = Column(String, unique=True, index=True)
     description = Column(String)
     admin_id = Column(Integer, ForeignKey("users.id"))
@@ -18,6 +25,8 @@ class Group(Base):
     user_read_allowed = Column(Boolean, default=True)
     moderator_read_allowed = Column(Boolean, default=True)
 
+    organization = relationship("Organization", back_populates="groups")
+    projects = relationship("Project", back_populates="group")
     admin = relationship("User", back_populates="owned_groups", foreign_keys=[admin_id])
     members = relationship("GroupMember", back_populates="group", cascade="all, delete-orphan")
     three_d_models = relationship("GroupThreeDModel", back_populates="group", cascade="all, delete-orphan")

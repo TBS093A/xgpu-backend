@@ -109,14 +109,19 @@ class Organization(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     projects = relationship("Project", back_populates="organization", cascade="all, delete-orphan")
+    groups = relationship("Group", back_populates="organization", cascade="all, delete-orphan")
 
 
 class Project(Base):
-    """Tenant workspace scoping jobs, datasets, models, endpoints, secrets, quotas & service accounts (G01)."""
+    """Tenant workspace scoping jobs, datasets, models, endpoints, secrets, quotas & service accounts (G01).
+
+    It belongs to an organization and, optionally, to one group (stream) of that organization.
+    """
 
     __tablename__ = "projects"
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="SET NULL"), nullable=True, index=True)
     slug = Column(String(128), nullable=False)
     name = Column(String(200), nullable=False)
     description = Column(String(500), nullable=True)
@@ -128,6 +133,7 @@ class Project(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     organization = relationship("Organization", back_populates="projects")
+    group = relationship("Group", back_populates="projects")
     members = relationship("ProjectMember", back_populates="project", cascade="all, delete-orphan")
     service_accounts = relationship("ServiceAccount", back_populates="project", cascade="all, delete-orphan")
 

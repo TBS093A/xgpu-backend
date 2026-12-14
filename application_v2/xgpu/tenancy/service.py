@@ -12,6 +12,7 @@ from xgpu.auth.tokens import hash_token, new_secret
 from xgpu.identity.models import User
 from xgpu.tenancy.models import (
     AccessToken,
+    Organization,
     PrincipalKind,
     Project,
     ProjectMember,
@@ -19,6 +20,25 @@ from xgpu.tenancy.models import (
     ServiceAccount,
     validate_scopes,
 )
+
+
+def can_manage_organization(user: User | None, org: Organization) -> bool:
+    """The organization's owner or a platform admin shapes it: its groups and projects."""
+    return user is not None and (user.is_admin or org.owner_id == user.id)
+
+
+def load_organization(db: Session, org_id: int) -> Organization:
+    org = db.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return org
+
+
+def require_organization_manager(db: Session, user: User | None, org_id: int) -> Organization:
+    org = load_organization(db, org_id)
+    if not can_manage_organization(user, org):
+        raise HTTPException(status_code=403, detail="Only the organization owner or an admin may do this")
+    return org
 
 
 def project_member(db: Session, project_id: int, user_id: int) -> ProjectMember | None:
