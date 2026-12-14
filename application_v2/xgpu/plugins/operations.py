@@ -212,6 +212,9 @@ def submit_operation(
             payload=dict(input_payload),
             delegation_token=token,
             correlation_id=correlation_id,
+            # the operation's own deadline, not the transport's 10 s default (a 300 s scan must not
+            # fail as a transport timeout after 10 s)
+            timeout_seconds=float(effective_deadline),
         )
         if exec_res.steps:
             record.steps = [*record.steps, *exec_res.steps]
