@@ -22,8 +22,9 @@ from xgpu.plugins import (
     validate_manifest_set,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES_DIR = REPO_ROOT / "docs" / "plugins" / "examples"
+# Contract fixtures (a dependency set: harness requires infra), not the real plugins' manifests: those
+# live in the plugin repositories, whose CI validates them with this package.
+EXAMPLES_DIR = Path(__file__).resolve().parent / "fixtures" / "plugin_manifests"
 
 
 def _minimal_manifest(**overrides) -> dict:
