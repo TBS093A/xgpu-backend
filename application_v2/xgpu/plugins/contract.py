@@ -22,7 +22,8 @@ from xgpu.plugins.ui import PluginUi
 
 MANIFEST_SCHEMA_VERSION = "1"
 # 2.1.0: optional manifest `ui` (a plugin's declarative dashboard section).
-CORE_API_VERSION = "2.1.0"
+# 2.2.0: POST /compute/v1/retire-host (a plugin takes its imported host out of service).
+CORE_API_VERSION = "2.2.0"
 
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 _NAMESPACE_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")

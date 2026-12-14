@@ -7,11 +7,15 @@ provenance keys ``(external_plugin_id, external_uid)``:
 - ``observe-only`` mode never installs an agent, never issues a new agent token on re-sync, and
   defaults to ``CORDONED`` unless explicitly promoted to ``execution`` or ``managed``.
 - Offline never destroys the machine row.
+- Promotion out of observe-only keeps the host CORDONED (the agent token is issued in Core, never
+  through the plugin); demotion to observe-only revokes the agent token.
+- ``POST /compute/v1/retire-host`` drains, then parks (MAINTENANCE, OFFLINE, token revoked) a host
+  on behalf of its plugin (core API 2.2.0).
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,7 +25,8 @@ from sqlalchemy.orm import Session
 from xgpu.audit.service import record_audit
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
-from xgpu.compute.lifecycle import NodeLifecycleState
+from xgpu.compute.drain import active_attempt_count, drain_active_attempts
+from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType, WorkerType
 from xgpu.compute.schemas import ServerResponseSchema
 from xgpu.db import get_db
@@ -93,6 +98,46 @@ def _audited_state(server: Server) -> dict[str, Any]:
 def _naive_utc(value: datetime) -> datetime:
     """Core stores naive UTC timestamps; plugins send ISO-8601 with an offset."""
     return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo is not None else value
+
+
+OBSERVE_ONLY = "observe-only"
+OBSERVE_ONLY_REASON = "observe-only import (non-schedulable)"
+PROMOTED_REASON = (
+    "promoted from observe-only: issue an agent token (POST /servers/{id}/token), "
+    "install the agent on the host, then uncordon"
+)
+DEMOTED_REASON = "demoted to observe-only: agent token revoked"
+RETIRED_REASON_PREFIX = "retired by "
+
+
+def _apply_management_mode_change(db: Session, server: Server, mode: str, now: datetime) -> None:
+    """Change who runs work on an imported host, keeping the agent credential consistent with it.
+
+    - observe-only -> execution/managed: the host stays CORDONED. No agent token travels through the
+      plugin (its operation output is stored in Core's operation history): the operator issues one
+      in Core, installs the agent and uncordons.
+    - any -> observe-only: refused while work runs on the host (drain it first); otherwise the agent
+      token is revoked, since an observed host never runs an agent.
+    """
+    previous = server.management_mode or OBSERVE_ONLY
+    if previous == mode:
+        return
+    if mode == OBSERVE_ONLY:
+        running = active_attempt_count(db, server)
+        if running:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Host runs {running} attempt(s): drain it before demoting it to observe-only",
+            )
+        server.issue_token()  # the new token is discarded: the old one stops working
+        if server.lifecycle_state in (NodeLifecycleState.SCHEDULABLE, NodeLifecycleState.CORDONED):
+            server.lifecycle_state = NodeLifecycleState.CORDONED
+            server.lifecycle_reason = DEMOTED_REASON
+            server.lifecycle_updated_at = now
+    elif previous == OBSERVE_ONLY and server.lifecycle_state == NodeLifecycleState.CORDONED:
+        server.lifecycle_reason = PROMOTED_REASON
+        server.lifecycle_updated_at = now
+    server.management_mode = mode
 
 
 class ExternalHostImportSchema(BaseModel):
@@ -253,11 +298,11 @@ def import_external_host(
     if data.online is not None:
         existing.status = ServerStatus.ONLINE if data.online else ServerStatus.OFFLINE
     existing.external_resource_version = data.external_resource_version
-    existing.management_mode = data.management_mode
+    _apply_management_mode_change(db, existing, data.management_mode, now)
     existing.last_observed_at = observed_at
-    if data.management_mode == "observe-only" and existing.lifecycle_state == NodeLifecycleState.SCHEDULABLE:
+    if data.management_mode == OBSERVE_ONLY and existing.lifecycle_state == NodeLifecycleState.SCHEDULABLE:
         existing.lifecycle_state = NodeLifecycleState.CORDONED
-        existing.lifecycle_reason = "observe-only import (non-schedulable)"
+        existing.lifecycle_reason = OBSERVE_ONLY_REASON
         existing.lifecycle_updated_at = now
     after = _audited_state(existing)
     emit(
@@ -290,4 +335,93 @@ def import_external_host(
         created=False,
         server=ServerResponseSchema.model_validate(existing),
         agent_token=None,
+    )
+
+
+class ExternalHostRetireSchema(BaseModel):
+    external_plugin_id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9-]{1,47}$")
+    external_uid: str = Field(min_length=1, max_length=128)
+    reason: str = Field(default="", max_length=200)
+    grace_seconds: int = Field(default=300, ge=0, le=86400)
+
+
+class ExternalHostRetireResponse(BaseModel):
+    retired: bool  # False: still draining, call again once remaining_attempts reaches 0
+    remaining_attempts: int
+    server: ServerResponseSchema
+
+
+def _move_lifecycle(server: Server, target: NodeLifecycleState, reason: str, now: datetime) -> None:
+    """Move to ``target`` when the state machine allows it; a QUARANTINED host stays quarantined."""
+    current = server.lifecycle_state or NodeLifecycleState.SCHEDULABLE
+    try:
+        validate_lifecycle_transition(current, target)
+    except LifecycleTransitionError:
+        return
+    server.lifecycle_state = target
+    server.lifecycle_reason = reason
+    server.lifecycle_updated_at = now
+
+
+@router.post("/retire-host", response_model=ExternalHostRetireResponse)
+def retire_external_host(
+    data: ExternalHostRetireSchema,
+    principal: Principal = Depends(require_principal("servers:write")),
+    db: Session = Depends(get_db),
+):
+    """Take an imported host out of service on behalf of its plugin (the plugin's destroy, INF01).
+
+    Two-phase and idempotent: with work running, the host is drained (DRAINING, graceful checkpoint
+    preemption) and ``retired`` is False; called again once nothing runs, the host goes to
+    MAINTENANCE, OFFLINE, and its agent token is revoked. The row stays as history; deleting it is
+    an operator decision in Core.
+    """
+    now = datetime.utcnow()
+    require_import_provenance(db, principal, data.external_plugin_id)
+    server = (
+        db.query(Server)
+        .filter(Server.external_plugin_id == data.external_plugin_id, Server.external_uid == data.external_uid)
+        .with_for_update()
+        .first()
+    )
+    if server is None:
+        raise HTTPException(status_code=404, detail="Imported host not found")
+    require_imported_host_owner(db, principal, server, principal.project_id)
+
+    reason = RETIRED_REASON_PREFIX + data.external_plugin_id + (f": {data.reason}" if data.reason else "")
+    remaining = drain_active_attempts(db, server, now, reason, data.grace_seconds)
+    if remaining:
+        _move_lifecycle(server, NodeLifecycleState.DRAINING, reason, now)
+        server.drain_deadline_at = now + timedelta(seconds=data.grace_seconds)
+        event = "server.import_retiring"
+    else:
+        _move_lifecycle(server, NodeLifecycleState.MAINTENANCE, reason, now)
+        server.status = ServerStatus.OFFLINE
+        server.issue_token()  # discarded: the agent's token stops working
+        event = "server.import_retired"
+    emit(
+        db,
+        server_topic(server.id),
+        event,
+        server_id=server.id,
+        external_plugin_id=data.external_plugin_id,
+        external_uid=data.external_uid,
+        remaining_attempts=remaining,
+    )
+    record_audit(
+        db,
+        actor=(principal.kind.value, str(principal.actor_id)),
+        action=event,
+        resource_type="server",
+        resource_id=server.id,
+        project_id=server.project_id,
+        after={**_audited_state(server), "remaining_attempts": remaining},
+        now=now,
+    )
+    db.commit()
+    db.refresh(server)
+    return ExternalHostRetireResponse(
+        retired=remaining == 0,
+        remaining_attempts=remaining,
+        server=ServerResponseSchema.model_validate(server),
     )
