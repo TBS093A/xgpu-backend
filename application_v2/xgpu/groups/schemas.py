@@ -6,6 +6,7 @@ _ORM = {"protected_namespaces": (), "from_attributes": True}
 
 
 class GroupCreateSchema(BaseModel):
+    organization_id: int  # a group is a stream of work inside one organization
     name: str
     description: str
     moderator_write_allowed: bool = False
@@ -17,6 +18,8 @@ class GroupCreateSchema(BaseModel):
 
 
 class GroupUpdateSchema(BaseModel):
+    # only to attach a group created before the hierarchy; an attached group never changes organization
+    organization_id: int | None = None
     name: str | None = None
     description: str | None = None
     moderator_write_allowed: bool | None = None
@@ -95,6 +98,7 @@ class GroupJobResponseSchema(BaseModel):
 
 class GroupResponseSchema(BaseModel):
     id: int
+    organization_id: int | None = None
     name: str
     description: str
     admin_id: int

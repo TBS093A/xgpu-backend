@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from xgpu.auth.deps import get_current_active_user, get_current_principal, require_principal
 from xgpu.auth.principal import Principal
 from xgpu.db import get_db
+from xgpu.groups.models import Group
 from xgpu.identity.models import User
 from xgpu.tenancy.models import (
     AccessToken,
@@ -22,12 +23,16 @@ from xgpu.tenancy.models import (
     ProjectRole,
     ServiceAccount,
 )
+from xgpu.tenancy.overview import organization_overview, visible_organizations
 from xgpu.tenancy.service import (
+    can_manage_organization,
     can_manage_project,
     can_read_project,
     issue_access_token,
+    load_organization,
     project_member,
     readable_project_ids,
+    require_organization_manager,
     revoke_access_token,
     revoke_user_project_tokens,
 )
@@ -57,13 +62,19 @@ class ProjectCreateSchema(BaseModel):
     slug: str = Field(min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=500)
+    group_id: int | None = None
     max_priority: int | None = Field(default=None, ge=-100, le=100)
     max_guest_tasks: int | None = Field(default=None, ge=0)
+
+
+class ProjectGroupSchema(BaseModel):
+    group_id: int | None  # None takes the project out of its group
 
 
 class ProjectResponseSchema(BaseModel):
     id: int
     organization_id: int
+    group_id: int | None = None
     slug: str
     name: str
     description: str | None = None
@@ -152,6 +163,18 @@ def _require_project_manager(db: Session, principal: Principal, project_id: int)
     return project
 
 
+def _group_of_organization(db: Session, org_id: int, group_id: int | None) -> int | None:
+    """``group_id`` when it is a group of organization ``org_id`` (a project never crosses organizations)."""
+    if group_id is None:
+        return None
+    group = db.get(Group, group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    if group.organization_id != org_id:
+        raise HTTPException(status_code=422, detail="The group belongs to another organization")
+    return group.id
+
+
 # --- Organizations -------------------------------------------------------------------------------
 
 
@@ -177,21 +200,21 @@ def list_organizations(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    if current_user.is_admin:
-        orgs = db.query(Organization).order_by(Organization.id).all()
-    else:
-        member_project_ids = readable_project_ids(db, current_user)
-        org_ids = {
-            row[0]
-            for row in db.query(Project.organization_id).filter(Project.id.in_(member_project_ids)).all()
-        } if member_project_ids else set()
-        orgs = (
-            db.query(Organization)
-            .filter((Organization.owner_id == current_user.id) | (Organization.id.in_(org_ids)))
-            .order_by(Organization.id)
-            .all()
-        )
-    return [OrgResponseSchema.model_validate(o) for o in orgs]
+    """Organizations the user owns, or reaches through a project or a group (every one for an admin)."""
+    return [OrgResponseSchema.model_validate(o) for o in visible_organizations(db, current_user)]
+
+
+@router.get("/organizations/{org_id}/overview")
+def get_organization_overview(
+    org_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The organization dashboard: groups -> projects with members, nodes, jobs, spend and budgets."""
+    org = load_organization(db, org_id)
+    if not any(o.id == org.id for o in visible_organizations(db, current_user)):
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return organization_overview(db, current_user, org)
 
 
 # --- Projects & Memberships ----------------------------------------------------------------------
@@ -204,13 +227,10 @@ def create_project(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    org = db.get(Organization, org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    if not (current_user.is_admin or org.owner_id == current_user.id):
-        raise HTTPException(status_code=403, detail="Only the organization owner or admin may create projects")
+    org = require_organization_manager(db, current_user, org_id)
     project = Project(
         organization_id=org.id,
+        group_id=_group_of_organization(db, org.id, data.group_id),
         slug=data.slug,
         name=data.name,
         description=data.description,
@@ -255,6 +275,39 @@ def get_project(
     project = _load_project(db, project_id)
     if not can_read_project(db, principal, project_id):
         raise HTTPException(status_code=403, detail="Not enough permissions")
+    return ProjectResponseSchema.model_validate(project)
+
+
+@router.put("/projects/{project_id}/group", response_model=ProjectResponseSchema)
+def move_project_to_group(
+    project_id: int,
+    data: ProjectGroupSchema,
+    principal: Principal = Depends(require_principal("projects:manage")),
+    db: Session = Depends(get_db),
+):
+    """Put a project into a group of its organization, or take it out (``group_id: null``)."""
+    from xgpu.audit.service import record_audit
+
+    project = _load_project(db, project_id)
+    if not (
+        can_manage_project(db, principal, project_id)
+        or (principal.project_id is None and can_manage_organization(principal.user, project.organization))
+    ):
+        raise HTTPException(status_code=403, detail="Not enough permissions to manage this project")
+    before = project.group_id
+    project.group_id = _group_of_organization(db, project.organization_id, data.group_id)
+    record_audit(
+        db,
+        actor=principal,
+        action="project.group.changed",
+        resource_type="project",
+        resource_id=project.id,
+        project_id=project.id,
+        before={"group_id": before},
+        after={"group_id": project.group_id},
+    )
+    db.commit()
+    db.refresh(project)
     return ProjectResponseSchema.model_validate(project)
 
 

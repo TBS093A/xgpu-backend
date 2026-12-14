@@ -111,6 +111,21 @@ class Api:
     def user_id(self, headers: dict) -> int:
         return self.client.get("/users/me", headers=headers).json()["id"]
 
+    def organization(self, headers: dict, slug: str = "acme") -> dict:
+        response = self.client.post("/organizations", json={"slug": slug, "name": slug.title()}, headers=headers)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def group(self, headers: dict, name: str = "team", organization_id: int | None = None) -> dict:
+        """A group in ``organization_id`` (a fresh organization of the caller by default)."""
+        if organization_id is None:
+            organization_id = self.organization(headers, f"org-{self.user_id(headers)}-{name}")["id"]
+        response = self.client.post(
+            "/groups", json={"name": name, "description": "d", "organization_id": organization_id}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
     def add_member(self, admin_headers: dict, group_id: int, member_headers: dict, role: str = "USER"):
         return self.client.post(
             f"/groups/{group_id}/members",

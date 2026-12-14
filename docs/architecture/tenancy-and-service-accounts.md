@@ -2,9 +2,27 @@
 
 ## Overview
 
-XGPU introduces a first-class multi-tenant hierarchy (`Organization -> Project -> ProjectMember`)
-paired with a unified `Principal` context (`User | PAT | ServiceAccount`) enforced centrally across
-HTTP, WebSocket, and presigned transfer-refresh endpoints.
+XGPU introduces a first-class multi-tenant hierarchy (`Organization -> Group -> Project ->
+ProjectMember`) paired with a unified `Principal` context (`User | PAT | ServiceAccount`) enforced
+centrally across HTTP, WebSocket, and presigned transfer-refresh endpoints.
+
+## Organization -> Group -> Project
+
+- A **group** is a stream of work inside one organization (`groups.organization_id`). The
+  organization's owner (or a platform admin) creates it with `POST /groups {organization_id, ...}`.
+  An attached group never moves to another organization (`409`); a group from before the hierarchy
+  whose admin owned no organization is attached once with `PUT /groups/{id} {organization_id}`.
+- A **project** belongs to its organization and, optionally, to one group of the same organization
+  (`projects.group_id`): set it on creation (`POST /organizations/{id}/projects {group_id}`) or move
+  it with `PUT /projects/{id}/group {group_id | null}` (project managers and the organization owner;
+  a group of another organization is `422`). Deleting a group keeps its projects, ungrouped.
+- Access stays per project: a group carries no project permissions. Group membership keeps its
+  meaning of sharing models, nodes, renders, datasets and jobs.
+- `GET /organizations/{id}/overview` is the organization dashboard: groups with their project ids,
+  projects with member, node (online / total), running / pending job counts, the last 30 days of
+  spend (`AllocationUsage.user_charge`) and the budget, plus totals. The owner and admins see
+  everything; a project member sees their projects and the groups holding them or that they belong
+  to; anyone else gets `404`.
 
 ## Key Design Decisions
 

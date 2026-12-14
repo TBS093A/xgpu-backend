@@ -1,5 +1,9 @@
 """Groups: membership and sharing of 3D models, AI models, servers, renders and jobs.
 
+A group is a stream of work inside one organization (Organization -> Group -> Project): the
+organization's owner (or a platform admin) creates it, and its projects are placed into it with
+``PUT /projects/{id}/group``.
+
 Group administration (update, delete, members) belongs to the group admin and platform admins.
 Sharing an object with a group, or unsharing it, needs group membership plus write permission
 for the object (``check_object_permissions``); the routes for every shareable resource are
@@ -34,6 +38,7 @@ from xgpu.groups.schemas import (
 )
 from xgpu.identity.models import User
 from xgpu.pagination import Page, PageParams, paginate
+from xgpu.tenancy.service import require_organization_manager
 
 router = APIRouter(tags=["groups"])
 
@@ -74,6 +79,7 @@ def _ensure_unique_name(db: Session, name: str, group_id: int | None = None) -> 
 def create_group(
     data: GroupCreateSchema, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
 ):
+    require_organization_manager(db, current_user, data.organization_id)
     _ensure_unique_name(db, data.name)
     group = Group(admin_id=current_user.id, **data.model_dump())
     db.add(group)
@@ -116,6 +122,12 @@ def update_group(
 ):
     group = _administered_group(db, current_user, group_id)
     changes = data.model_dump(exclude_none=True)
+    org_id = changes.pop("organization_id", None)
+    if org_id is not None and org_id != group.organization_id:
+        if group.organization_id is not None:
+            raise HTTPException(status_code=409, detail="A group never moves to another organization")
+        require_organization_manager(db, current_user, org_id)
+        group.organization_id = org_id
     if "name" in changes:
         _ensure_unique_name(db, changes["name"], group_id)
     for field, value in changes.items():

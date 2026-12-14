@@ -183,7 +183,7 @@ def test_job_submission_with_the_same_idempotency_key_returns_the_first_job(api)
 def test_sharing_routes_reject_duplicates_and_unknown_links(api):
     alice = api.user("alice")
     model = api.blend_model(alice)
-    group = api.client.post("/groups", json={"name": "team", "description": "d"}, headers=alice).json()
+    group = api.group(alice)
     path = f"/groups/{group['id']}/3d-models/{model['id']}"
 
     assert api.client.delete(path, headers=alice).status_code == 404

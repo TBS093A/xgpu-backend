@@ -69,7 +69,7 @@ def test_group_shared_server_is_visible_to_members(api):
         "/servers", json={"name": "gpu", "type": "RENDER", "description": "d", "is_shared": True}, headers=alice
     ).json()
     assert api.client.get(f"/servers/{created['id']}", headers=bob).status_code == 403
-    group = api.client.post("/groups", json={"name": "team", "description": "d"}, headers=alice).json()
+    group = api.group(alice)
     assert api.add_member(alice, group["id"], bob).status_code == 200
     assert api.client.post(f"/groups/{group['id']}/servers/{created['id']}", headers=alice).status_code == 200
 
@@ -82,9 +82,7 @@ def test_group_shared_server_is_visible_to_members(api):
 def test_group_visible_to_its_admin_and_members(api):
     alice = api.user("alice")
     bob = api.user("bob")
-    group = api.client.post("/groups", json={"name": "team", "description": "d"}, headers=alice)
-    assert group.status_code == 200, group.text
-    group_id = group.json()["id"]
+    group_id = api.group(alice)["id"]
     # an admin without members must still see the group
     assert api.client.get("/groups", headers=alice).json()["total_count"] == 1
     assert api.client.get("/groups", headers=bob).json()["total_count"] == 0
@@ -101,7 +99,7 @@ def test_group_visible_to_its_admin_and_members(api):
 def test_group_member_can_render_a_shared_model_and_job_can_join_group(api):
     alice = api.user("alice")
     bob = api.user("bob")
-    group_id = api.client.post("/groups", json={"name": "team", "description": "d"}, headers=alice).json()["id"]
+    group_id = api.group(alice)["id"]
     assert api.add_member(alice, group_id, bob).status_code == 200
     model = api.blend_model(alice)
     api.client.post(f"/groups/{group_id}/3d-models/{model['id']}", headers=alice)
