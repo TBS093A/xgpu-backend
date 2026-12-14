@@ -298,6 +298,8 @@ def test_plg04_async_operation_idempotency_callback_and_cancel_semantics(api):
     op1 = api.client.post("/plugins/operations", json=body, headers=root)
     op2 = api.client.post("/plugins/operations", json=body, headers=root)
     assert op1.status_code == 200 and op2.status_code == 200
+    # the plugin call is bounded by the operation's deadline, not the transport default (10 s)
+    assert transport.calls[-1]["timeout_seconds"] == 120
     assert op1.json()["id"] == op2.json()["id"]
     assert op1.json()["status"] == "RUNNING"
     assert op1.json()["cancel_semantics"] == "best_effort_no_auto_rollback"

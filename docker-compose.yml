@@ -17,6 +17,12 @@ x-db-env: &db-env
   POSTGRESQL_DB_NAME: xgpu
   POSTGRESQL_URL: postgres:5432
 
+# Shared by the plugin services: they verify the backend's delegation tokens with its key (falls
+# back to SECRET_KEY like the backend does outside production).
+x-plugin-env: &plugin-env
+  XGPU_ENV: ${XGPU_ENV:-development}
+  XGPU_DELEGATION_SECRET: ${XGPU_DELEGATION_SECRET:-${SECRET_KEY}}
+
 services:
   postgres:
     image: postgres:16
@@ -119,14 +125,17 @@ services:
 
   # --- plugin services (opt in: COMPOSE_PROFILES=plugins, or docker compose --profile plugins) ----
   # Install each in the UI (Plugins -> Available on GitHub) with its service URL, e.g.
-  # http://xgpu-plugin-infra:8000. They share the backend's delegation key (falls back to
-  # SECRET_KEY like the backend does outside production).
+  # http://xgpu-plugin-infra:8000.
   xgpu-plugin-infra:
     image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-latest}
     profiles: [plugins]
-    environment: &plugin-env
-      XGPU_ENV: ${XGPU_ENV:-development}
-      XGPU_DELEGATION_SECRET: ${XGPU_DELEGATION_SECRET:-${SECRET_KEY}}
+    environment:
+      <<: *plugin-env
+      # Host import / inventory sync go to the backend's POST /compute/v1/import-host with a
+      # project service-account token holding servers:write. Both empty: import and sync answer
+      # 503 (the plugin never pretends with a fake Core); see compose.env.example.
+      XGPU_CORE_URL: ${XGPU_PLUGIN_INFRA_CORE_URL:-}
+      XGPU_CORE_TOKEN: ${XGPU_PLUGIN_INFRA_CORE_TOKEN:-}
     volumes:
       - plugin-infra:/data
     restart: unless-stopped

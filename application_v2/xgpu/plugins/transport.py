@@ -191,6 +191,7 @@ class FakePluginTransport:
                 "payload": payload,
                 "delegation_token": delegation_token,
                 "correlation_id": correlation_id,
+                "timeout_seconds": timeout_seconds,
             }
         )
         handler = self.operation_handlers.get(operation_name)
