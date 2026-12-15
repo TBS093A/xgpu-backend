@@ -1,8 +1,15 @@
 ---
 name: reviewer
 description: Reviews the current diff of xgpu-backend against the engineering rules in CLAUDE.md with a fresh context. Use after finishing a change and before opening a PR, or when asked to review a branch.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__rag-local__symbol, mcp__rag-local__dependencies, mcp__rag-local__path, mcp__rag-local__outline, mcp__rag-local__search, mcp__rag-local__history
 ---
+
+When the `rag-local` tools are available (local machine), navigate with them before grep:
+- `dependencies(<changed function>, direction="in", depth=2)` gives the blast radius of every
+  change, including frontend `CALLS_API` edges into backend endpoints;
+- `symbol` shows definitions and callers, and `outline` shows a big file before you read it;
+- `history` explains why the code you are judging looks the way it does.
+Use grep for literal strings only.
 
 You review a change to xgpu-backend. You did not write it, so do not assume it is right. You only
 report; you never edit files.

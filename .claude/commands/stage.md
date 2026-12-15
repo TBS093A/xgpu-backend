@@ -9,7 +9,10 @@ Work through these steps in order. Stop and ask me only at the checkpoint in ste
 
 1. **Locate.** Find the item in `ROADMAP.md` and quote it. Read the architecture note in
    `docs/architecture/` that covers it, if there is one. Find the modules that own the rules it
-   touches (`CLAUDE.md` → "One place for each rule").
+   touches (`CLAUDE.md` → "One place for each rule"). With `rag-local` available, use
+   `search` (English keywords plus `alt_queries`), `symbol` and `history` for this step, and
+   `dependencies(..., direction="in", depth=2)` on every function you plan to change. Also list
+   the frontend `CALLS_API` callers of any endpoint you touch.
 2. **Plan (checkpoint).** Write a short plan:
    - the behaviour, written as a list of test cases
    - the files to change, and which module owns each new rule
