@@ -86,7 +86,9 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
 - `/stage <ROADMAP item>`: take one ROADMAP item through plan → failing tests → code → docs →
   ROADMAP update.
 - `/adr <decision>`: draft an ADR in `docs/adr/`.
-- `/review`: run the `reviewer` subagent on the current diff against the rules above.
+- `/review`: run the `reviewer` subagent on the current diff against the rules above. On GitHub,
+  the `ai-review` label on a PR runs the same subagent in CI (`.github/workflows/ai-review.yml`,
+  advisory and billed, and only when the `ANTHROPIC_API_KEY` secret is set).
 
 ## Do not
 
