@@ -14,10 +14,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.audit.service import record_audit
+from xgpu.errors import ConflictError, InvalidInputError, NotFoundError
 from xgpu.events.outbox import emit
 from xgpu.plugins.contract import CORE_API_VERSION, PluginManifest
 from xgpu.plugins.models import PluginHealthStatus, PluginInstallation, PluginState
@@ -34,7 +34,7 @@ def _manifest_of(row: PluginInstallation) -> PluginManifest:
 def get_installation_or_404(db: Session, plugin_id: str) -> PluginInstallation:
     row = db.query(PluginInstallation).filter(PluginInstallation.plugin_id == plugin_id).first()
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Plugin {plugin_id!r} is not installed")
+        raise NotFoundError(detail=f"Plugin {plugin_id!r} is not installed")
     return row
 
 
@@ -61,21 +61,18 @@ def _check_collisions(db: Session, manifest: PluginManifest, *, exclude_plugin_i
         if other.plugin_id == exclude_plugin_id:
             continue
         if other.tool_namespace == manifest.tool_namespace:
-            raise HTTPException(
-                status_code=409,
+            raise ConflictError(
                 detail=f"Tool namespace {manifest.tool_namespace!r} is already owned by plugin {other.plugin_id!r}",
             )
         other_manifest = _manifest_of(other)
         op_conflict = sorted(new_ops & {op.name for op in other_manifest.operations})
         if op_conflict:
-            raise HTTPException(
-                status_code=409,
+            raise ConflictError(
                 detail=f"Operation name collision with {other.plugin_id!r}: {', '.join(op_conflict)}",
             )
         cap_conflict = sorted(new_caps & {cap.name for cap in other_manifest.capabilities})
         if cap_conflict:
-            raise HTTPException(
-                status_code=409,
+            raise ConflictError(
                 detail=f"Capability name collision with {other.plugin_id!r}: {', '.join(cap_conflict)}",
             )
 
@@ -150,7 +147,7 @@ def register_plugin(
         if issues:
             raise PluginContractError(issues)
     except PluginContractError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise InvalidInputError(detail=str(exc)) from exc
 
     _check_collisions(db, manifest, exclude_plugin_id=manifest.id)
 
@@ -233,8 +230,7 @@ def enable_plugin(
 
     unmet = check_dependencies_for_enable(db, manifest)
     if unmet:
-        raise HTTPException(
-            status_code=409,
+        raise ConflictError(
             detail={
                 "message": f"Cannot enable plugin {plugin_id!r}: unmet dependencies",
                 "unmet_dependencies": unmet,
@@ -273,8 +269,7 @@ def disable_plugin(
     row = get_installation_or_404(db, plugin_id)
     dependents = find_enabled_dependents(db, plugin_id)
     if dependents and not cascade:
-        raise HTTPException(
-            status_code=409,
+        raise ConflictError(
             detail={
                 "message": f"Cannot disable {plugin_id!r}: active dependent plugin(s) require it",
                 "dependents": dependents,

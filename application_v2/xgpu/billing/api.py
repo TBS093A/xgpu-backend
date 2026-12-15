@@ -15,7 +15,7 @@ from xgpu.billing.models import CreditEntry, EntryKind
 from xgpu.config import get_settings
 from xgpu.db import get_db
 from xgpu.identity.models import User
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 
 router = APIRouter(tags=["credits"])
 

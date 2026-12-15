@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.auth.principal import Principal
 from xgpu.auth.tokens import hash_token, new_secret
+from xgpu.errors import AccessDeniedError, NotFoundError
 from xgpu.identity.models import User
 from xgpu.tenancy.models import (
     AccessToken,
@@ -29,14 +29,14 @@ def can_manage_organization(user: User | None, org: Organization) -> bool:
 def load_organization(db: Session, org_id: int) -> Organization:
     org = db.get(Organization, org_id)
     if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
+        raise NotFoundError(detail="Organization not found")
     return org
 
 
 def require_organization_manager(db: Session, user: User | None, org_id: int) -> Organization:
     org = load_organization(db, org_id)
     if not can_manage_organization(user, org):
-        raise HTTPException(status_code=403, detail="Only the organization owner or an admin may do this")
+        raise AccessDeniedError(detail="Only the organization owner or an admin may do this")
     return org
 
 
@@ -103,18 +103,17 @@ def require_project_access(
     """Validate project existence and principal's permission to read/write in ``project_id``."""
     if project_id is None:
         if principal.project_id is not None:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail="Project-scoped credential must specify its assigned project_id",
             )
         return None
     principal.require_project_scope(project_id)
     project = db.get(Project, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise NotFoundError(detail="Project not found")
     allowed = can_write_project(db, principal, project_id) if write else can_read_project(db, principal, project_id)
     if not allowed:
-        raise HTTPException(status_code=403, detail="Not enough permissions for this project")
+        raise AccessDeniedError(detail="Not enough permissions for this project")
     return project
 
 

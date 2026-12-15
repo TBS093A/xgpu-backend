@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fastapi import HTTPException
 
+from xgpu.errors import AccessDeniedError
 from xgpu.identity.models import User
 from xgpu.tenancy.models import PrincipalKind
 
@@ -57,8 +57,7 @@ class Principal:
 
     def require_scope(self, scope: str) -> None:
         if not self.has_scope(scope):
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail=f"Credential lacks required scope '{scope}'",
             )
 
@@ -67,7 +66,6 @@ class Principal:
         if self.project_id is None:
             return
         if target_project_id != self.project_id:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail="Credential is scoped to a different project",
             )

@@ -13,12 +13,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.audit.context import get_request_id
 from xgpu.audit.service import record_audit
 from xgpu.auth.principal import Principal
+from xgpu.errors import AccessDeniedError, ConflictError, InvalidInputError, NotFoundError, UnavailableError
 from xgpu.events.outbox import emit
 from xgpu.plugins.contract import OperationDeclaration, OperationMode, PluginManifest
 from xgpu.plugins.delegation import bound_scopes, issue_delegation_token
@@ -41,13 +41,12 @@ def _principal_has_all_scopes(principal: Principal, required: tuple[str, ...]) -
 def _validate_input_schema(op: OperationDeclaration, payload: dict[str, Any]) -> None:
     """Lightweight deterministic validation of JSON Schema ``required`` fields and ``type: object``."""
     if not isinstance(payload, dict):
-        raise HTTPException(status_code=422, detail="Operation input must be a JSON object")
+        raise InvalidInputError(detail="Operation input must be a JSON object")
     schema = op.input_schema or {}
     required_fields = schema.get("required") or []
     missing = [field for field in required_fields if field not in payload]
     if missing:
-        raise HTTPException(
-            status_code=422,
+        raise InvalidInputError(
             detail=f"Missing required input field(s) for {op.name}: {', '.join(missing)}",
         )
 
@@ -60,17 +59,15 @@ def resolve_enabled_operation(db: Session, operation_name: str) -> tuple[PluginI
         for op in manifest.operations:
             if op.name == operation_name:
                 if row.state == PluginState.DEGRADED:
-                    raise HTTPException(
-                        status_code=503,
+                    raise UnavailableError(
                         detail=f"Plugin {row.plugin_id!r} is DEGRADED: {row.last_error or 'unhealthy'}",
                     )
                 if row.state != PluginState.ENABLED:
-                    raise HTTPException(
-                        status_code=409,
+                    raise ConflictError(
                         detail=f"Plugin {row.plugin_id!r} is {row.state.value} (must be ENABLED)",
                     )
                 return row, op
-    raise HTTPException(status_code=404, detail=f"Operation {operation_name!r} is not provided by any installed plugin")
+    raise NotFoundError(detail=f"Operation {operation_name!r} is not provided by any installed plugin")
 
 
 def submit_operation(
@@ -114,15 +111,13 @@ def submit_operation(
             artifact_digest=artifact_digest,
         )
         if not decision.allowed:
-            raise HTTPException(status_code=403, detail=decision.reason)
+            raise AccessDeniedError(detail=decision.reason)
     elif not _principal_has_all_scopes(principal, op.required_scopes):
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=f"Missing required scope(s) for {op.name}: {', '.join(op.required_scopes)}",
         )
     elif op.approval_required:
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=f"Operation {op.name!r} requires explicit digest-bound operator approval",
         )
 
@@ -133,8 +128,7 @@ def submit_operation(
         from xgpu.admission.service import verify_dispatch_admission
 
         if effective_project_id is None:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail=f"Operation {op.name!r} requires a project_id for digest-pinned admission verification",
             )
         digest = artifact_digest or str(input_payload.get("artifact_digest") or "")
@@ -287,9 +281,9 @@ def update_operation_callback(
     now = now or datetime.utcnow()
     op = db.get(PluginOperation, operation_id)
     if op is None or op.plugin_id != plugin_id:
-        raise HTTPException(status_code=404, detail="Plugin operation not found")
+        raise NotFoundError(detail="Plugin operation not found")
     if op.status in OPERATION_TERMINAL:
-        raise HTTPException(status_code=409, detail=f"Operation is already terminal ({op.status.value})")
+        raise ConflictError(detail=f"Operation is already terminal ({op.status.value})")
     if step:
         op.steps = [*(op.steps or []), {**step, "at": now.isoformat()}]
     if progress is not None:
@@ -333,7 +327,7 @@ def cancel_operation(
     now = now or datetime.utcnow()
     op = db.get(PluginOperation, operation_id)
     if op is None:
-        raise HTTPException(status_code=404, detail="Plugin operation not found")
+        raise NotFoundError(detail="Plugin operation not found")
     if op.project_id is not None:
         require_project_access(db, principal, op.project_id, write=True)
     if op.status in OPERATION_TERMINAL:
@@ -381,25 +375,23 @@ def invoke_plugin_capability(
     now = now or datetime.utcnow()
     target = get_installation_or_404(db, target_plugin_id)
     if target.state != PluginState.ENABLED:
-        raise HTTPException(status_code=409, detail=f"Target plugin {target_plugin_id!r} is {target.state.value}")
+        raise ConflictError(detail=f"Target plugin {target_plugin_id!r} is {target.state.value}")
 
     target_manifest = PluginManifest.model_validate(target.manifest)
     cap = next((c for c in target_manifest.capabilities if c.name == capability_name), None)
     if cap is None:
-        raise HTTPException(
-            status_code=404,
+        raise NotFoundError(
             detail=f"Plugin {target_plugin_id!r} does not export capability {capability_name!r}",
         )
 
     if caller_plugin_id is not None:
         caller = get_installation_or_404(db, caller_plugin_id)
         if caller.state != PluginState.ENABLED:
-            raise HTTPException(status_code=409, detail=f"Caller plugin {caller_plugin_id!r} is {caller.state.value}")
+            raise ConflictError(detail=f"Caller plugin {caller_plugin_id!r} is {caller.state.value}")
         caller_manifest = PluginManifest.model_validate(caller.manifest)
         dep = next((d for d in caller_manifest.requires if d.plugin_id == target_plugin_id), None)
         if dep is None or capability_name not in dep.required_capabilities:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail=(
                     f"Plugin {caller_plugin_id!r} is not authorized to invoke capability "
                     f"{capability_name!r} on {target_plugin_id!r}"
@@ -407,8 +399,7 @@ def invoke_plugin_capability(
             )
 
     if cap.required_scopes and not _principal_has_all_scopes(principal, cap.required_scopes):
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=f"Missing required scope(s) for capability {capability_name!r}: {', '.join(cap.required_scopes)}",
         )
 

@@ -37,6 +37,7 @@ from xgpu.admission.images import ImageAdmissionMode
 from xgpu.plugins.contract import CORE_API_VERSION
 from xgpu.security.keys import validate_production_keys
 from xgpu.storage.base import FakeStorage, Storage, build_storage
+from xgpu.web.errors import register_error_handlers
 
 logger = logging.getLogger("xgpu")
 
@@ -215,7 +216,7 @@ def create_app(
     from xgpu.identity.api import router as identity_router
     from xgpu.jobs.api import router as jobs_router
     from xgpu.mcp.api import router as mcp_router
-    from xgpu.observability import router as observability_router
+    from xgpu.web.observability import router as observability_router
     from xgpu.pipelines.api import router as pipelines_router
     from xgpu.plugins.api import router as plugins_router
     from xgpu.quotas_api import router as quotas_router
@@ -252,4 +253,5 @@ def create_app(
         observability_router,
     ):
         app.include_router(router)
+    register_error_handlers(app)
     return app

@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import Query
 from pydantic import BaseModel
 
-from xgpu.pagination import PageParams, page_of
+from xgpu.web.pagination import PageParams, page_of
 from xgpu.storage.base import Storage
 
 

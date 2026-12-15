@@ -19,7 +19,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -32,6 +31,7 @@ from xgpu.billing.models import (
     ProjectBudget,
     RateCard,
 )
+from xgpu.errors import BudgetExceededError, InvalidInputError, NotFoundError
 from xgpu.events.outbox import emit, job_topic
 from xgpu.jobs.domain import AttemptStatus
 from xgpu.jobs.models import Attempt, Job, Task
@@ -131,9 +131,9 @@ def upsert_project_budget(
 ) -> ProjectBudget:
     now = now or datetime.utcnow()
     if soft_limit <= 0:
-        raise HTTPException(status_code=422, detail="soft_limit must be positive")
+        raise InvalidInputError(detail="soft_limit must be positive")
     if hard_limit is not None and hard_limit < soft_limit:
-        raise HTTPException(status_code=422, detail="hard_limit must be >= soft_limit")
+        raise InvalidInputError(detail="hard_limit must be >= soft_limit")
     thresholds = sorted({int(t) for t in (alert_thresholds_pct or [50, 80, 100]) if 1 <= int(t) <= 200})
 
     budget = db.query(ProjectBudget).filter(ProjectBudget.project_id == project_id).first()
@@ -205,8 +205,7 @@ def reserve_budget(db: Session, *, project_id: int, amount: Decimal) -> ProjectB
         and budget.exceeded_policy in (BudgetExceededPolicy.BLOCK_NEW_JOBS, BudgetExceededPolicy.CHECKPOINT_AND_STOP)
         and projected > Decimal(budget.hard_limit)
     ):
-        raise HTTPException(
-            status_code=402,
+        raise BudgetExceededError(
             detail=(
                 f"Project {project_id} hard budget limit ({budget.hard_limit}) exceeded "
                 f"(spent={spent}, reserved={budget.reserved_amount}, requested={amount})"
@@ -255,7 +254,7 @@ def evaluate_project_budget(
     now = now or datetime.utcnow()
     budget = db.query(ProjectBudget).filter(ProjectBudget.project_id == project_id).first()
     if budget is None:
-        raise HTTPException(status_code=404, detail="Project budget not configured")
+        raise NotFoundError(detail="Project budget not configured")
 
     spent = project_period_spend(db, budget)
     committed = (spent + Decimal(budget.reserved_amount or 0)).quantize(Decimal("0.0001"))

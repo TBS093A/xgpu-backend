@@ -35,7 +35,7 @@ from xgpu.endpoints.runtimes import format_embeddings_response
 from xgpu.jobs import service as jobs
 from xgpu.jobs.domain import ATTEMPT_ACTIVE
 from xgpu.observability import inference_request_duration_seconds, inference_ttft_seconds
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
 from xgpu.tenancy.service import resolve_target_project

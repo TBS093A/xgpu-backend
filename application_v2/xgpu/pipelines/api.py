@@ -14,10 +14,10 @@ from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import PIPELINES, visible
 from xgpu.db import get_db
-from xgpu.idempotency import submit_once
+from xgpu.web.idempotency import submit_once
 from xgpu.jobs.api import JobSchema, job_summary
 from xgpu.jobs.domain import JobStatus
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.pipelines import service
 from xgpu.pipelines.models import Pipeline
 from xgpu.storage.base import Storage
