@@ -1,0 +1,66 @@
+# Layer contracts for the xgpu package (CLAUDE.md, rule 1: hexagonal modules).
+# Run from application_v2/: `lint-imports`. CI runs it in the `lint` job of pre-merge.yml.
+#
+# The ignore_imports below are known DEBT, not exceptions to copy. Remove a line when the module
+# stops importing FastAPI (services raise domain errors, and the API layer maps them to HTTP).
+# Never add a line to let a PR through.
+
+[importlinter]
+root_package = xgpu
+include_external_packages = True
+
+[importlinter:contract:http-only-in-api-layer]
+name = HTTP (FastAPI/Starlette) is imported only by the API layer
+type = forbidden
+source_modules =
+    xgpu.**
+forbidden_modules =
+    fastapi
+    starlette
+# direct imports only: a service may call a helper that an api module also uses
+allow_indirect_imports = True
+ignore_imports =
+    # --- the API layer: routers, FastAPI dependencies and the app factory ---
+    xgpu.app -> fastapi
+    xgpu.*.api -> fastapi
+    xgpu.compute.import_api -> fastapi
+    xgpu.compute.pools_api -> fastapi
+    xgpu.quotas_api -> fastapi
+    xgpu.auth.deps -> fastapi
+    xgpu.storage.deps -> fastapi
+    xgpu.authz.guards -> fastapi
+    # --- DEBT: HTTP helpers outside an api module (move them into one) ---
+    xgpu.observability -> fastapi
+    xgpu.pagination -> fastapi
+    xgpu.storage.files -> fastapi
+    xgpu.idempotency -> fastapi
+    # --- DEBT: services raising HTTPException (raise a domain error instead) ---
+    xgpu.admission.images -> fastapi
+    xgpu.admission.service -> fastapi
+    xgpu.auth.principal -> fastapi
+    xgpu.billing.budgets -> fastapi
+    xgpu.plugins.operations -> fastapi
+    xgpu.plugins.registry -> fastapi
+    xgpu.security.policy_broker -> fastapi
+    xgpu.tenancy.service -> fastapi
+
+[importlinter:contract:framework-free-job-domain]
+name = Job state machines and retry policy depend on nothing but the standard library
+type = forbidden
+source_modules =
+    xgpu.jobs.domain
+    xgpu.jobs.retry_policy
+forbidden_modules =
+    fastapi
+    starlette
+    sqlalchemy
+    pydantic
+
+[importlinter:contract:models-do-not-reach-http]
+name = ORM models never reach the HTTP layer, not even indirectly
+type = forbidden
+source_modules =
+    xgpu.*.models
+forbidden_modules =
+    fastapi
+    starlette
