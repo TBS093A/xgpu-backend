@@ -16,7 +16,6 @@ import secrets
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
 
 
 class WorkspaceKind(str, enum.Enum):

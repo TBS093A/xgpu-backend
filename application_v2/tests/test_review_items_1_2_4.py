@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -13,11 +12,10 @@ from xgpu.cli import XgpuControlPlaneClient, run_cli
 from xgpu.db import SessionLocal
 from xgpu.jobs.domain import AttemptStatus, TaskStatus, Verification
 from xgpu.jobs.models import Job
-from xgpu.scheduling import reconciler
 from xgpu.workloads.blender import RenderEngine
 from xgpu.workloads.blender_render import BlenderRender, BlenderRenderParams
 from xgpu.workloads.blender_synthetic import BlenderSynthetic, BlenderSyntheticParams
-from xgpu.workloads.outputs import attempt_output_prefix, render_prefix
+from xgpu.workloads.outputs import attempt_output_prefix
 
 
 # ---------------------------------------------------------------------------

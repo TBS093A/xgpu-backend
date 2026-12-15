@@ -16,7 +16,6 @@ from xgpu.tenancy.models import (
     PrincipalKind,
     Project,
     ProjectMember,
-    ProjectRole,
     ServiceAccount,
     validate_scopes,
 )

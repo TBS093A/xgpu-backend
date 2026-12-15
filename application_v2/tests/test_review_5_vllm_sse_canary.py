@@ -90,7 +90,7 @@ def test_review_5_live_sse_streams_tokens_while_generating(api) -> None:
     model = api.ai_model(alice, MODEL_FILES, name="sse-chat-model")
     node = api.server(alice, name="sse-worker", capabilities=("inference-server",), gpu_memory_mb=0)
 
-    ep = api.client.post(
+    created = api.client.post(
         "/endpoints",
         headers=alice,
         json={
@@ -98,7 +98,8 @@ def test_review_5_live_sse_streams_tokens_while_generating(api) -> None:
             "params": {"ai_model_id": model["id"], "task": "text-generation", "device": "CPU"},
             "min_replicas": 1,
         },
-    ).json()
+    )
+    assert created.status_code == 201, created.text
 
     api.schedule()  # spawn min_replicas=1
     api.schedule()  # place replica

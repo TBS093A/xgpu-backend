@@ -126,7 +126,7 @@ def test_full_vector_2gpu_16cpu_64gib_requires_entire_vector(api):
         cpu_cores=8,
         ram="32GB",
     )
-    job = _submit_batch(api, alice, gpu_count=2, cpu_cores=16, ram_mb=65_536)
+    _submit_batch(api, alice, gpu_count=2, cpu_cores=16, ram_mb=65_536)
 
     assert api.schedule().assigned == 0
     assert api.heartbeat(underpowered)["assignments"] == []

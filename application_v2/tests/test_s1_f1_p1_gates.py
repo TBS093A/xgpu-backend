@@ -50,6 +50,7 @@ def test_i04_replica_lifecycle_ready_only_routing_draining_and_slos() -> None:
     r1 = mgr.register_replica(replica_id="rep-1", endpoint_id="ep-llm", now=t0, drain_grace_seconds=60)
     r2 = mgr.register_replica(replica_id="rep-2", endpoint_id="ep-llm", now=t0, drain_grace_seconds=60)
     assert r1.state == ReplicaLifecycleState.STARTING
+    assert r2.state == ReplicaLifecycleState.STARTING
     assert mgr.select_routable_replica("ep-llm") is None
 
     # LOADING must NEVER receive requests, and READY requires warmup_completed=True
