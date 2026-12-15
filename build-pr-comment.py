@@ -19,6 +19,7 @@ GATES = [
     ("unit-tests", "Tests (pytest on PostgreSQL)"),
     ("coverage", "Coverage floor"),
     ("plugin-manifests", "Released plugin manifests vs Core"),
+    ("api-contract", "API calls vs backend openapi.json"),
     ("tests", "Smoke test (container startup)"),
     ("ui-e2e", "UI tests (Playwright)"),
     ("semgrep", "SAST (Semgrep)"),
@@ -34,7 +35,10 @@ DELIVERY = [
 ]
 # Rows only some repos record (the frontend has no linter or unit tests yet, UI tests run in the
 # frontend only): shown when present, never counted as missing.
-OPTIONAL = {"lint", "unit-tests", "ui-e2e", "iac", "ci-policy", "layers", "coverage", "plugin-manifests"}
+OPTIONAL = {
+    "lint", "unit-tests", "ui-e2e", "iac", "ci-policy", "layers", "coverage", "plugin-manifests",
+    "api-contract",
+}
 
 mode = os.environ.get("CI_MODE", "gate")
 build_result = os.environ.get("BUILD_RESULT", "")
