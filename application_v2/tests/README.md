@@ -23,5 +23,5 @@ and Redis as services, so the Redis bus tests run there too).
 **Warning:** the tests drop and recreate the `public` schema of `TEST_DATABASE_URL`, so never
 point it at a database you care about.
 
-`tests/api/*.sh` are the old curl scripts for the previous API (`/auth`, `/users/{id}`). They do
-not match the current endpoints.
+CI also measures line coverage (`pytest --cov=xgpu`) and fails below the `COVERAGE_MIN` of
+`pre-merge.yml`. Raise that floor when coverage goes up; never lower it to let a PR through.

@@ -13,4 +13,11 @@ volume/
 
 # others
 .env
+.env.*
+!.env.example
 .xgpu-ci-watcher/
+.coverage
+coverage.xml
+
+# Claude Code: personal settings stay local, the shared ones in .claude/ are committed
+.claude/settings.local.json
