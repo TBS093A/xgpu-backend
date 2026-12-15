@@ -15,6 +15,34 @@ TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 if not TEST_DATABASE_URL:
     pytest.exit("TEST_DATABASE_URL is not set (see tests/README.md)", returncode=2)
 
+
+def _database_of_this_worker(url: str) -> str:
+    """Under pytest-xdist (`-n 4`), give each worker its own database, `<db>_gw0`, `<db>_gw1`, ...
+
+    Workers must not share one: every test truncates the tables, and the scheduler's advisory locks
+    and SKIP LOCKED would see the other workers' rows. A database (not a schema) keeps the advisory
+    locks apart too. The database is created on the same server when missing.
+    """
+    worker = os.getenv("PYTEST_XDIST_WORKER")
+    if not worker:
+        return url
+    from sqlalchemy import create_engine, make_url
+    from sqlalchemy import text as sql
+
+    base = make_url(url)
+    name = f"{base.database}_{worker}"
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            if not conn.execute(sql("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name}).scalar():
+                conn.execute(sql(f'CREATE DATABASE "{name}"'))
+    finally:
+        admin.dispose()
+    return base.set(database=name).render_as_string(hide_password=False)
+
+
+TEST_DATABASE_URL = _database_of_this_worker(TEST_DATABASE_URL)
+
 os.environ.update(
     {
         "DATABASE_URL": TEST_DATABASE_URL,
@@ -55,16 +83,38 @@ def database():
     reset_engine()
 
 
-@pytest.fixture(autouse=True)
-def clean_tables(database):
-    with get_engine().begin() as conn:
+@pytest.fixture(scope="session")
+def dirty_tables_query(database):
+    """One query naming the tables a test left behind: any row, or a sequence that was used.
+
+    TRUNCATE costs about the same for an empty table as for a full one, and most tests touch a
+    handful of the ~60 tables, so truncating only these is several times cheaper. A used sequence
+    counts too, so ids start at 1 again even when the rows were already deleted.
+    """
+    with get_engine().connect() as conn:
         tables = [
             row[0]
             for row in conn.execute(
                 text("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> 'alembic_version'")
             )
         ]
-        conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+    with_rows = " UNION ALL ".join(f"SELECT '{t}' WHERE EXISTS (SELECT 1 FROM \"{t}\")" for t in tables)
+    used_sequences = (
+        "SELECT t.relname::text FROM pg_sequences s"
+        " JOIN pg_class sc ON sc.relname = s.sequencename AND sc.relkind = 'S'"
+        " JOIN pg_depend d ON d.objid = sc.oid AND d.deptype IN ('a', 'i')"
+        " JOIN pg_class t ON t.oid = d.refobjid"
+        " WHERE s.schemaname = 'public' AND s.last_value IS NOT NULL"
+    )
+    return text(f"{with_rows} UNION {used_sequences}")
+
+
+@pytest.fixture(autouse=True)
+def clean_tables(dirty_tables_query):
+    with get_engine().begin() as conn:
+        tables = ", ".join(f'"{row[0]}"' for row in conn.execute(dirty_tables_query))
+        if tables:
+            conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
 
 
@@ -78,11 +128,20 @@ def storage() -> FakeStorage:
     return FakeStorage()
 
 
-@pytest.fixture
-def client(bus, storage):
+@pytest.fixture(scope="session")
+def app(database):
+    """The app, built once: building its ~200 routes took most of each test's setup."""
     from xgpu.app import create_app
 
-    app = create_app(bus=bus, storage=storage)
+    return create_app(bus=InMemoryBus(), storage=FakeStorage())
+
+
+@pytest.fixture
+def client(app, bus, storage):
+    """A client on the session's app with a fresh `app.state` (this test's bus, storage, stores)."""
+    from xgpu.app import wire_state
+
+    wire_state(app, get_settings(), bus=bus, storage=storage)
     with TestClient(app) as test_client:
         yield test_client
 

@@ -45,7 +45,7 @@ docker run -d --name xgpu-test-pg -p 127.0.0.1:55432:5432 \
   -e POSTGRES_USER=xgpu -e POSTGRES_PASSWORD=xgpu -e POSTGRES_DB=xgpu_test postgres:16
 
 export TEST_DATABASE_URL=postgresql://xgpu:xgpu@127.0.0.1:55432/xgpu_test
-pytest tests                                  # whole suite
+pytest -n 4 tests                             # whole suite, 4 workers (one database each)
 pytest tests/test_jobs_flow.py -k cancel      # one area
 pytest --cov=xgpu --cov-report=term tests     # with coverage (CI gate: see pre-merge.yml)
 ruff check --config ruff.toml .               # lint (CI runs the same)

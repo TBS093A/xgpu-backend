@@ -23,5 +23,20 @@ and Redis as services, so the Redis bus tests run there too).
 **Warning:** the tests drop and recreate the `public` schema of `TEST_DATABASE_URL`, so never
 point it at a database you care about.
 
+### Running in parallel
+
+`pytest -n 4 tests` runs the suite on 4 workers (pytest-xdist; CI does the same). Each worker
+creates and uses its own database on the same server, `xgpu_test_gw0`, `xgpu_test_gw1`, ..., so
+the `TEST_DATABASE_URL` user needs `CREATEDB` (the `POSTGRES_USER` of the container above has it).
+A worker's tests still run one after another, and they never share tables or advisory locks.
+
+### What a test's setup costs
+
+The app is built once per session (the `app` fixture): building its ~200 routes took over a
+second, longer than most tests. The `client` fixture gives each test a fresh `app.state` through
+`xgpu.app.wire_state`, so a test that replaces `app.state.storage` or sets
+`app.state.plugin_transport` does not leak into the next one. `clean_tables` truncates only the
+tables the previous test wrote to, or whose sequence it used.
+
 CI also measures line coverage (`pytest --cov=xgpu`) and fails below the `COVERAGE_MIN` of
 `pre-merge.yml`. Raise that floor when coverage goes up; never lower it to let a PR through.
