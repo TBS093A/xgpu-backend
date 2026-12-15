@@ -16,4 +16,8 @@ Draft an ADR for: $ARGUMENTS
    - **Consequences:** what changes, what must now be kept true, and how CI or tests enforce it
 3. Do not invent a decision I have not made. If the choice is open, mark it as `Proposed` and say
    which option you recommend.
-4. Link the ADR from the architecture note it belongs to, if there is one.
+4. Link the ADR from the architecture note it belongs to, if there is one, and add its row to
+   the table in `docs/adr/README.md`. If it replaces an earlier ADR, set that one's status to
+   `Superseded by ADR-NNNN`; never rewrite an accepted ADR otherwise.
+5. With `rag-local` available, use `history("<topic>")` to find when and why the code took its
+   current shape, and cite those commits.

@@ -1,7 +1,10 @@
 # Readiness, Dependency Health & Degradation Policy (O03)
 
 XGPU separates process liveness, startup bootstrap, and traffic readiness into three dedicated
-HTTP probes backed by `xgpu.health.HealthPort`:
+HTTP probes backed by `xgpu.health.HealthPort`. The dependencies they check come from
+[ADR-0002](../adr/ADR-0002-modular-monolith-on-postgresql.md) (PostgreSQL),
+[ADR-0005](../adr/ADR-0005-transactional-outbox-and-redis-streams.md) (Redis) and
+[ADR-0006](../adr/ADR-0006-presigned-urls-only-for-files.md) (object storage):
 
 | Probe | Endpoint | Checks | HTTP 503 Behavior |
 | --- | --- | --- | --- |

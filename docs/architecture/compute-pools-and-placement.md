@@ -6,6 +6,9 @@ XGPU separates **logical compute pools & declarative placement policies** (`S03`
 `ACLGroup` sharing and exposes **structured placement decisions** (`S04`) through one shared
 pure-domain evaluation engine (`xgpu.scheduling.placement.evaluate_placement`).
 
+The loop that runs this placement, and why it is a reconciliation over PostgreSQL rather than a
+queue: [ADR-0003](../adr/ADR-0003-reconciling-scheduler-in-postgresql.md).
+
 ## Key Components
 
 | Layer | Module | Responsibility |
