@@ -13,14 +13,14 @@ from xgpu.db import SessionLocal
 from xgpu.identity.models import Token, User, UserRole
 from xgpu.identity.service import create_user_token, revoke_token, verify_token
 
-# Issued by python-jose 3.4.0 (the library before PyJWT) for these claims, key and HS256:
+# Issued by python-jose 3.4.0 (the library before PyJWT) for these claims, HS256 and the test
+# SECRET_KEY of conftest.py:
 # {"sub": "legacy", "id": 1, "email": "legacy@example.test", "role": "USER",
 #  "exp": datetime(2099, 1, 1), "jti": "0123456789abcdef"}
-JOSE_KEY = "test-secret-key-for-jose-compat-32b"
 JOSE_TOKEN = (
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
     "eyJzdWIiOiJsZWdhY3kiLCJpZCI6MSwiZW1haWwiOiJsZWdhY3lAZXhhbXBsZS50ZXN0Iiwicm9sZSI6IlVTRVIiLCJleHAiOjQwNzA5MDg4MDAsImp0aSI6IjAxMjM0NTY3ODlhYmNkZWYifQ."
-    "SP1KP1qaRCZMwfon6ARnrfRRO14RLQM1e0692IB3UWc"
+    "5TXLAJ0vxSp0HfGG8_3TbG30Oz99Gs9AkFgaUsaAzAE"
 )
 JOSE_CLAIMS = {
     "sub": "legacy",
@@ -46,7 +46,7 @@ def _user(db, login: str = "alice") -> User:
 
 
 def test_the_same_claims_give_the_same_token_as_python_jose():
-    assert jwt.encode(JOSE_CLAIMS, JOSE_KEY, algorithm="HS256") == JOSE_TOKEN
+    assert jwt.encode(JOSE_CLAIMS, get_settings().secret_key, algorithm="HS256") == JOSE_TOKEN
 
 
 def test_a_login_token_is_an_hs256_jwt_with_the_user_claims_and_the_stored_expiry(db):
