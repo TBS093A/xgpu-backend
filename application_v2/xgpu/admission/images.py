@@ -17,10 +17,10 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.admission.service import verify_dispatch_admission
+from xgpu.errors import DomainError
 
 USER_IMAGE_RUNTIME_PROFILE = "untrusted_workload"
 
@@ -76,5 +76,5 @@ def check_image_admission(
             runtime_profile=USER_IMAGE_RUNTIME_PROFILE,
             now=now,
         )
-    except HTTPException as exc:
+    except DomainError as exc:
         raise ImageAdmissionDenied(str(exc.detail)) from exc

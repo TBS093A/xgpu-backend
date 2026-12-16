@@ -1,0 +1,9 @@
+{
+  "source": "TBS093A/xgpu-ci",
+  "ref": "d0849f6312176fdf0496aaaddaea0f94160054bd",
+  "files": {
+    "ci-gate.py": "5a8db46cfa85b97f1bb66b5626b5772666b39339f4dc098e5b9bc0193526da35",
+    "build-pr-comment.py": "6d9d3c3b2209060f9afed7d918a043a5add4ee2a25af78e62c9e0c4adf5aa476",
+    "ci-shared.py": "c7cc050ad5e689cca7a804af1cc5155e9a0a40525dbc2dcaf93625c0264d22a3"
+  }
+}

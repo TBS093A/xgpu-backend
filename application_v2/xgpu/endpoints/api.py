@@ -26,6 +26,7 @@ from xgpu.auth.deps import get_current_server, principal_user, require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import ENDPOINTS, visible
+from xgpu.clock import utcnow
 from xgpu.compute.models import Server
 from xgpu.config import get_settings
 from xgpu.db import SessionLocal, get_db
@@ -35,7 +36,7 @@ from xgpu.endpoints.runtimes import format_embeddings_response
 from xgpu.jobs import service as jobs
 from xgpu.jobs.domain import ATTEMPT_ACTIVE
 from xgpu.observability import inference_request_duration_seconds, inference_ttft_seconds
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
 from xgpu.tenancy.service import resolve_target_project
@@ -277,7 +278,7 @@ def delete_endpoint(
 ):
     """Stops the replicas; open requests go with the endpoint."""
     endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id, for_update=True)
-    service.delete_endpoint(db, endpoint, datetime.utcnow())
+    service.delete_endpoint(db, endpoint, utcnow())
     db.commit()
     return Response(status_code=204)
 
@@ -322,7 +323,7 @@ def mark_revision_ready(
 ):
     endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id, for_update=True)
     try:
-        rev = service.mark_revision_ready(db, endpoint, revision_id, datetime.utcnow())
+        rev = service.mark_revision_ready(db, endpoint, revision_id, utcnow())
     except WorkloadError as exc:
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -356,7 +357,7 @@ def rollback_endpoint(
 ):
     endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id, for_update=True)
     try:
-        rev = service.rollback_endpoint(db, endpoint, data.target_revision_id, datetime.utcnow())
+        rev = service.rollback_endpoint(db, endpoint, data.target_revision_id, utcnow())
     except WorkloadError as exc:
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -389,7 +390,7 @@ def invoke(
     started_at = time.perf_counter()
     endpoint = load_readable(db, actor, ENDPOINTS, endpoint_id)
     request = service.submit_request(
-        db, endpoint, data.input, datetime.utcnow(), routing_key=data.routing_key
+        db, endpoint, data.input, utcnow(), routing_key=data.routing_key
     )
     db.commit()
     if request.revision_id:
@@ -466,7 +467,7 @@ async def chat_completions(
         "stream": data.stream,
     }
     ep_req = service.submit_request(
-        db, endpoint, req_payload, datetime.utcnow(), routing_key=data.routing_key
+        db, endpoint, req_payload, utcnow(), routing_key=data.routing_key
     )
     db.commit()
     request_id = ep_req.id
@@ -477,7 +478,7 @@ async def chat_completions(
 
         def _cancel_on_disconnect() -> None:
             with SessionLocal() as cancel_db:
-                if service.cancel_request(cancel_db, request_id, datetime.utcnow()):
+                if service.cancel_request(cancel_db, request_id, utcnow()):
                     cancel_db.commit()
 
         async def _sse_generator():
@@ -613,7 +614,7 @@ def create_embeddings(
         db,
         endpoint,
         {"text": texts[0] if len(texts) == 1 else texts, "texts": texts},
-        datetime.utcnow(),
+        utcnow(),
         routing_key=data.routing_key,
     )
     db.commit()
@@ -691,7 +692,7 @@ def claim(
         if attempt.status not in ATTEMPT_ACTIVE:
             db.rollback()
             return {"requests": [], "cancelled_request_ids": [], "stop": True}
-        found = service.claim_requests(db, attempt, data.limit, datetime.utcnow())
+        found = service.claim_requests(db, attempt, data.limit, utcnow())
         payload = [{"id": request.id, "input": request.input} for request in found]
         cancelled = service.cancelled_requests_for_attempt(db, attempt.id)
         db.commit()
@@ -716,7 +717,7 @@ def stream_chunks(
         data.tokens,
         done=data.done,
         error=data.error,
-        now=datetime.utcnow(),
+        now=utcnow(),
     )
     cancelled = service.cancelled_requests_for_attempt(db, attempt.id)
     db.commit()
@@ -731,7 +732,7 @@ def answer(
     db: Session = Depends(get_db),
 ):
     attempt = _replica_attempt(db, server, attempt_id)
-    now = datetime.utcnow()
+    now = utcnow()
     accepted = [
         a.id
         for a in data.answers

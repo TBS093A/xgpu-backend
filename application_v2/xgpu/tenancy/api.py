@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from xgpu.auth.deps import get_current_active_user, get_current_principal, require_principal
 from xgpu.auth.principal import Principal
+from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.groups.models import Group
 from xgpu.identity.models import User
@@ -526,7 +527,7 @@ def revoke_service_account(
     sa = db.query(ServiceAccount).filter(ServiceAccount.id == sa_id, ServiceAccount.project_id == project_id).first()
     if sa is None:
         raise HTTPException(status_code=404, detail="Service account not found")
-    now = datetime.utcnow()
+    now = utcnow()
     sa.is_active = False
     sa.revoked_at = now
     db.query(AccessToken).filter(

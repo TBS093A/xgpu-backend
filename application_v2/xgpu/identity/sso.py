@@ -11,9 +11,11 @@ Design invariants (per G02):
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
+
+from xgpu.clock import utcnow
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,7 @@ class SsoLifecycleService:
         self._memberships: dict[str, dict[int, str]] = {}
 
     def login_oidc(self, raw_id_token: str, *, now: datetime | None = None) -> SsoSession:
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         claims = self.idp.verify_id_token(raw_id_token)
         if claims.subject in self._deprovisioned_subjects:
             raise SsoAuthError(f"Subject {claims.subject!r} has been deprovisioned")
@@ -90,7 +92,7 @@ class SsoLifecycleService:
         return sess
 
     def validate_session(self, session_id: str, *, project_id: int, now: datetime | None = None) -> SsoSession:
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         sess = self._sessions.get(session_id)
         if sess is None or sess.revoked:
             raise SsoAuthError("SSO session is invalid or revoked")

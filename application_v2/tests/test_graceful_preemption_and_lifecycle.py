@@ -3,8 +3,9 @@ and S05 (NodeLifecycleState: cordon, drain, maintenance, quarantine, controlled 
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.jobs.models import Attempt, DeviceLease
 
@@ -126,7 +127,7 @@ def test_t04_checkpoint_deadline_expiry_hard_stops_and_releases_fence(api):
     # Simulate deadline passing without agent confirmation -> reconciler hard-stops & assigns owner
     with SessionLocal() as db:
         att = db.get(Attempt, guest_id)
-        att.checkpoint_deadline_at = datetime.utcnow() - timedelta(seconds=5)
+        att.checkpoint_deadline_at = utcnow() - timedelta(seconds=5)
         db.commit()
 
     report = api.schedule()

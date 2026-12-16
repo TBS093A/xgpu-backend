@@ -261,7 +261,6 @@ def test_t02_lora_assignment_syncs_checkpoints_and_resumes_from_committed_genera
         headers=alice,
     )
     assert job_resp.status_code == 201, job_resp.text
-    job = job_resp.json()
 
     api.schedule()
     (attempt1,) = api.heartbeat(node)["assignments"]

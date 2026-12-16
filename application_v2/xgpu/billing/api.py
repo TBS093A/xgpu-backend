@@ -12,10 +12,11 @@ from sqlalchemy.orm import Session
 from xgpu.auth.deps import get_current_active_user, get_current_admin_user
 from xgpu.billing import service
 from xgpu.billing.models import CreditEntry, EntryKind
+from xgpu.clock import utcnow
 from xgpu.config import get_settings
 from xgpu.db import get_db
 from xgpu.identity.models import User
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 
 router = APIRouter(tags=["credits"])
 
@@ -96,7 +97,7 @@ def grant(
 
     kind = EntryKind.GRANT if data.amount > 0 else EntryKind.ADJUSTMENT
     note = data.note or f"by {current_user.login}"
-    entry = service.add_entry(db, user_id, kind, data.amount, datetime.utcnow(), note=note)
+    entry = service.add_entry(db, user_id, kind, data.amount, utcnow(), note=note)
     db.flush()
     record_audit(
         db,
@@ -179,7 +180,7 @@ def create_rate_card(
     from xgpu.audit.service import record_audit
     from xgpu.billing.models import RateCard
 
-    now = datetime.utcnow()
+    now = utcnow()
     prev_version = db.query(func.max(RateCard.version)).filter(RateCard.name == data.name).scalar() or 0
     if prev_version > 0:
         db.query(RateCard).filter(RateCard.name == data.name, RateCard.is_active.is_(True)).update(

@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session
 
 from xgpu.authz.policy import usable_server_ids_via_groups
 from xgpu.billing import service as billing
+from xgpu.clock import utcnow
 from xgpu.compute.pools import allowed_pool_ids_for_users
 from xgpu.config import get_settings
 from xgpu.identity.models import User
 from xgpu.jobs.domain import TaskStatus
 from xgpu.jobs.models import Job
 from xgpu.quotas import GuestQuota
+from xgpu.quotas_policy import ProjectQuotaUsage, QuotaDemand
 from xgpu.scheduling.adapters import AgentPoolPlacementAdapter
 from xgpu.scheduling.placement import Constraints, evaluate_placement
 from xgpu.scheduling.reconciler import load_candidates
@@ -54,7 +56,7 @@ def plan_job_placement(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Dry-run placement plan before submitting a job (no database writes)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     settings = get_settings()
     workload = get_workload(workload_type)
     if workload.internal:
@@ -110,7 +112,7 @@ def explain_job_placement(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return persisted per-group pending reasons plus a live dry-run evaluation for pending groups (S04)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     settings = get_settings()
     owner = db.get(User, job.user_id)
     workload = get_workload(job.workload_type)
@@ -121,6 +123,7 @@ def explain_job_placement(
     candidates = _prepare_candidates_for_user(db, owner, now) if (pending_groups and owner is not None) else []
     credit = billing.balances(db, {job.user_id}) if (pending_groups and settings.billing) else {}
     guests = GuestQuota(db, {job.user_id}) if pending_groups else None
+    project_quotas = ProjectQuotaUsage(db, {job.project_id} if pending_groups else set())
 
     group_reports: list[dict[str, Any]] = []
     for group in job.groups:
@@ -147,6 +150,11 @@ def explain_job_placement(
                 limits=limits,
             )
             live_decision = decision.to_dict()
+            # The project's quota is checked before placement, as in the reconciler.
+            demand = QuotaDemand.for_request(parsed_placement.effective_requirements(requirements), group.size)
+            over_quota = project_quotas.pending_decision(job.project_id, demand, group.size)
+            if over_quota is not None:
+                live_decision = over_quota.to_dict()
         group_reports.append(
             {
                 "group_id": group.id,

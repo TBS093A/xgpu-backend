@@ -1,7 +1,8 @@
 """Inference endpoints: requests relayed to autoscaled replica jobs, scale to zero when idle."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+from xgpu.clock import utcnow
 from xgpu.config import get_settings
 
 MODEL_FILES = ("config.json", "model.safetensors")
@@ -138,7 +139,7 @@ def test_scaling_up_with_the_backlog_and_down_to_zero_when_idle(api):
             answer(api, node, assignment["attempt_id"], {"id": request["id"], "output": "ok"})
     api.schedule()  # nothing waits, but it was used a moment ago: the replicas stay
     assert len(api.client.get(f"/endpoints/{created['id']}", headers=alice).json()["replicas"]) == 2
-    api.schedule(datetime.utcnow() + timedelta(seconds=61))
+    api.schedule(utcnow() + timedelta(seconds=61))
     assert api.client.get(f"/endpoints/{created['id']}", headers=alice).json()["replicas"] == []
 
 
@@ -147,7 +148,7 @@ def test_a_request_nobody_answers_times_out(api):
     created = endpoint(api, alice)
     queued = invoke(api, alice, created["id"]).json()
     timeout = get_settings().endpoint_request_timeout_seconds
-    api.schedule(datetime.utcnow() + timedelta(seconds=timeout + 1))
+    api.schedule(utcnow() + timedelta(seconds=timeout + 1))
     expired = api.client.get(f"/endpoints/{created['id']}/requests/{queued['id']}", headers=alice).json()
     assert (expired["status"], expired["error"]) == ("FAILED", "timed out")
 

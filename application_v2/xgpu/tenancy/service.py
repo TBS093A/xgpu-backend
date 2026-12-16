@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.auth.principal import Principal
 from xgpu.auth.tokens import hash_token, new_secret
+from xgpu.clock import utcnow
+from xgpu.errors import AccessDeniedError, NotFoundError
 from xgpu.identity.models import User
 from xgpu.tenancy.models import (
     AccessToken,
@@ -16,7 +17,6 @@ from xgpu.tenancy.models import (
     PrincipalKind,
     Project,
     ProjectMember,
-    ProjectRole,
     ServiceAccount,
     validate_scopes,
 )
@@ -30,14 +30,14 @@ def can_manage_organization(user: User | None, org: Organization) -> bool:
 def load_organization(db: Session, org_id: int) -> Organization:
     org = db.get(Organization, org_id)
     if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
+        raise NotFoundError(detail="Organization not found")
     return org
 
 
 def require_organization_manager(db: Session, user: User | None, org_id: int) -> Organization:
     org = load_organization(db, org_id)
     if not can_manage_organization(user, org):
-        raise HTTPException(status_code=403, detail="Only the organization owner or an admin may do this")
+        raise AccessDeniedError(detail="Only the organization owner or an admin may do this")
     return org
 
 
@@ -104,18 +104,17 @@ def require_project_access(
     """Validate project existence and principal's permission to read/write in ``project_id``."""
     if project_id is None:
         if principal.project_id is not None:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail="Project-scoped credential must specify its assigned project_id",
             )
         return None
     principal.require_project_scope(project_id)
     project = db.get(Project, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise NotFoundError(detail="Project not found")
     allowed = can_write_project(db, principal, project_id) if write else can_read_project(db, principal, project_id)
     if not allowed:
-        raise HTTPException(status_code=403, detail="Not enough permissions for this project")
+        raise AccessDeniedError(detail="Not enough permissions for this project")
     return project
 
 
@@ -155,7 +154,7 @@ def issue_access_token(
     now: datetime | None = None,
 ) -> tuple[AccessToken, str]:
     """Mint a new scoped PAT or ServiceAccount token (secret returned once, only hash persisted)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     normalized_scopes = validate_scopes(scopes, extra_scopes=_installed_plugin_scopes(db))
     prefix = "xgpu_sa_" if principal_kind == PrincipalKind.SERVICE_ACCOUNT else "xgpu_pat_"
     raw_secret = f"{prefix}{new_secret()}"
@@ -181,7 +180,7 @@ def verify_access_token(raw_token: str | None, db: Session, now: datetime | None
     """Verify a PAT or ServiceAccount bearer token; enforces revocation, TTL & active status immediately."""
     if not raw_token:
         return None
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     record = db.query(AccessToken).filter(AccessToken.token_hash == hash_token(raw_token)).first()
     if record is None:
         return None
@@ -228,12 +227,12 @@ def verify_access_token(raw_token: str | None, db: Session, now: datetime | None
 
 
 def revoke_access_token(db: Session, record: AccessToken, now: datetime | None = None) -> None:
-    record.revoked_at = now or datetime.utcnow()
+    record.revoked_at = now or utcnow()
 
 
 def revoke_user_project_tokens(db: Session, *, project_id: int, user_id: int, now: datetime | None = None) -> int:
     """Immediately revoke all project-scoped PATs of ``user_id`` on ``project_id`` (G01 membership removal)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     return int(
         db.query(AccessToken)
         .filter(

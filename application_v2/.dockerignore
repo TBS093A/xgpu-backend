@@ -5,7 +5,8 @@
 __pycache__/
 *.pyc
 tests/
-plan.prompt.md
+# The running app serves its own /openapi.json; the committed snapshot is for CI and reviewers.
+openapi.json
 docker.compose.sh
 Dockerfile
 .dockerignore

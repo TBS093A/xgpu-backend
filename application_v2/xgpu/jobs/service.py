@@ -29,6 +29,14 @@ from xgpu.jobs.domain import (
 )
 from xgpu.jobs.models import Attempt, DeviceLease, Job, Task, TaskGroup
 from xgpu.quotas import check_priority
+from xgpu.quotas_policy import (
+    QuotaDemand,
+    QuotaExceededError,
+    gpu_hours_used,
+    mark_reservation_running,
+    release_project_quota,
+    reserve_project_quota,
+)
 from xgpu.storage.base import Storage
 from xgpu.verification.sampling import plan_check
 from xgpu.workloads.base import WorkloadError, get_workload
@@ -183,6 +191,15 @@ def submit_job(
     )
     db.add(job)
     db.flush()
+    if project_id is not None:
+        # The project's quota admits the job by its largest gang; the scheduler limits what it holds.
+        largest_gang = max((len(g.tasks) for g in groups), default=1)
+        try:
+            reserve_project_quota(
+                db, project_id=project_id, job_id=job.id, demand=QuotaDemand.for_request(req, largest_gang)
+            )
+        except QuotaExceededError as exc:
+            raise WorkloadError(str(exc), status_code=exc.status_code) from exc
     index = 0
     for group_index, group_spec in enumerate(groups):
         group = TaskGroup(job_id=job.id, index=group_index, size=len(group_spec.tasks), status=TaskStatus.PENDING)
@@ -299,15 +316,20 @@ def complete_attempt(db: Session, storage: Storage, attempt: Attempt, now: datet
     aggregate_job(db, storage, task.job, now)
 
 
-def _release_job_budget(db: Session, job: Job) -> None:
-    """Release any unspent project budget reservation when a job reaches a terminal state."""
+def _release_job_reservations(db: Session, job: Job, now: datetime) -> None:
+    """When a job reaches a terminal state: release its unspent project budget, and its project
+    quota reservation together with the GPU-hours its attempts used."""
     from decimal import Decimal
     from xgpu.billing.budgets import release_budget_reservation
 
+    if job.project_id is None:
+        return
     reserved = Decimal(str(job.budget_reserved_amount or 0))
-    if job.project_id is not None and reserved > 0:
+    if reserved > 0:
         release_budget_reservation(db, project_id=job.project_id, amount=reserved)
         job.budget_reserved_amount = Decimal("0")
+    attempts = db.query(Attempt).join(Task, Task.id == Attempt.task_id).filter(Task.job_id == job.id).all()
+    release_project_quota(db, job_id=job.id, gpu_hours_consumed=gpu_hours_used(attempts, now))
 
 
 def fail_attempt(
@@ -549,7 +571,7 @@ def cancel_job(db: Session, job: Job, now: datetime) -> None:
             transition(group, TaskStatus.CANCELLED)
     transition(job, JobStatus.CANCELLED)
     job.finished_at = now
-    _release_job_budget(db, job)
+    _release_job_reservations(db, job, now)
     emit(db, job_topic(job.id), "job.cancelled", job_id=job.id)
 
 
@@ -572,7 +594,7 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
         job.error = f"task {failed.index} failed: {failed.error}"
         transition(job, JobStatus.FAILED)
         job.finished_at = now
-        _release_job_budget(db, job)
+        _release_job_reservations(db, job, now)
         emit(db, job_topic(job.id), "job.failed", job_id=job.id, error=job.error)
         return
     awaiting_verdict = any(task.verification == Verification.PENDING for task in work)
@@ -586,10 +608,12 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
         job.result = workload.finalize(db, storage, job)
         transition(job, JobStatus.SUCCEEDED)
         job.finished_at = now
-        _release_job_budget(db, job)
+        _release_job_reservations(db, job, now)
         emit(db, job_topic(job.id), "job.succeeded", job_id=job.id, result=job.result)
         return
     if job.status == JobStatus.PENDING and any(status != TaskStatus.PENDING for status in statuses):
         transition(job, JobStatus.RUNNING)
         job.started_at = job.started_at or now
+        if job.project_id is not None:
+            mark_reservation_running(db, job.id)
         emit(db, job_topic(job.id), "job.running", job_id=job.id)

@@ -16,7 +16,8 @@ import secrets
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+
+from xgpu.clock import utcnow
 
 
 class WorkspaceKind(str, enum.Enum):
@@ -43,7 +44,7 @@ class WorkspaceSession:
     proxy_auth_token: str
     idle_timeout_seconds: int = 1800
     state: WorkspaceState = WorkspaceState.RUNNING
-    last_activity_at: datetime = field(default_factory=datetime.utcnow)
+    last_activity_at: datetime = field(default_factory=utcnow)
     gpu_allocated: bool = True
 
 
@@ -88,7 +89,7 @@ class WorkspaceManager:
             proxy_auth_token=f"ws_tok_{secrets.token_urlsafe(24)}",
             idle_timeout_seconds=max(60, int(idle_timeout_seconds)),
             state=WorkspaceState.RUNNING,
-            last_activity_at=now or datetime.utcnow(),
+            last_activity_at=now or utcnow(),
             gpu_allocated=(gpu_count > 0),
         )
         self._sessions[wid] = sess
@@ -109,7 +110,7 @@ class WorkspaceManager:
             raise WorkspaceSecurityError("Workspace session is restricted to its individual owner")
         if not secrets.compare_digest(proxy_token, sess.proxy_auth_token):
             raise WorkspaceSecurityError("Invalid workspace proxy authentication token")
-        sess.last_activity_at = now or datetime.utcnow()
+        sess.last_activity_at = now or utcnow()
         return sess
 
     def save_file(self, *, workspace_id: str, path: str, content: str) -> None:
@@ -141,5 +142,5 @@ class WorkspaceManager:
             raise RuntimeError("Cannot reconnect to terminated workspace")
         sess.state = WorkspaceState.RUNNING
         sess.gpu_allocated = sess.gpu_count > 0
-        sess.last_activity_at = now or datetime.utcnow()
+        sess.last_activity_at = now or utcnow()
         return sess

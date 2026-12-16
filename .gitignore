@@ -13,4 +13,13 @@ volume/
 
 # others
 .env
+.env.*
+!.env.example
 .xgpu-ci-watcher/
+.coverage
+coverage.xml
+# mutmut: its working copy of application_v2 and its results
+mutants/
+
+# Claude Code: personal settings stay local, the shared ones in .claude/ are committed
+.claude/settings.local.json

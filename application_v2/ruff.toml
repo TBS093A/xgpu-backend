@@ -1,6 +1,9 @@
-target-version = "py311"
+target-version = "py312"
+extend-exclude = [".venv", ".tox"]
 
 [lint]
-# Blocking checks in CI: syntax errors, invalid comparisons, misplaced statements,
-# undefined names (incl. F821; the main.py monolith that needed it ignored is gone).
-select = ["E9", "F63", "F7", "F82"]
+# Blocking checks in CI, raised one step at a time; every step lands with the code already clean.
+#   step 1: E9, F63, F7, F82 (syntax errors, invalid comparisons, misplaced statements, undefined names)
+#   step 2: all of Pyflakes (F: unused imports and variables, ...) and pycodestyle E4/E7
+#   next:   I (import order, ~60 autofixable), then UP (~100), then a reviewed subset of B
+select = ["E4", "E7", "E9", "F"]

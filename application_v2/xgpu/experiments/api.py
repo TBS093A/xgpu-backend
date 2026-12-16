@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 from xgpu.audit.service import record_audit
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
+from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion
@@ -417,7 +417,7 @@ def promote_model_version(
     assert fam is not None
     require_project_access(db, principal, fam.project_id, write=True)
 
-    now = datetime.utcnow()
+    now = utcnow()
     prev_stage = mv.stage.value
     mv.stage = data.stage
     aliases = list(mv.aliases or [])

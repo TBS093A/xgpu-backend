@@ -4,7 +4,6 @@ Endpoints are plain ``def`` so FastAPI runs the synchronous SQLAlchemy calls in 
 instead of blocking the event loop.
 """
 
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 from xgpu.auth.deps import get_current_active_user, get_current_admin_user, oauth2_scheme
 from xgpu.billing.service import grant_signup_credits
 from xgpu.catalog.models import ThreeDModel, ThreeDRender
+from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.identity.models import Token, User, UserRole, get_password_hash, verify_password
 from xgpu.identity.schemas import (
@@ -76,7 +76,7 @@ def register(user_data: UserRegisterSchema, db: Session = Depends(get_db)):
     )
     db.add(db_user)
     db.flush()
-    grant_signup_credits(db, db_user.id, datetime.utcnow())
+    grant_signup_credits(db, db_user.id, utcnow())
     db.commit()
     return {"message": "User created successfully"}
 

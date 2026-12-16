@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.jobs.models import Attempt, DeviceLease
 from xgpu.scheduling.placement import Candidate, eligible, place_group
@@ -126,7 +127,7 @@ def test_full_vector_2gpu_16cpu_64gib_requires_entire_vector(api):
         cpu_cores=8,
         ram="32GB",
     )
-    job = _submit_batch(api, alice, gpu_count=2, cpu_cores=16, ram_mb=65_536)
+    _submit_batch(api, alice, gpu_count=2, cpu_cores=16, ram_mb=65_536)
 
     assert api.schedule().assigned == 0
     assert api.heartbeat(underpowered)["assignments"] == []
@@ -213,7 +214,7 @@ def test_postgres_partial_unique_index_prevents_parallel_double_allocation(api):
             server_id=host["id"],
             device_uuid="GPU-fenced-0",
             active=True,
-            leased_at=datetime.utcnow(),
+            leased_at=utcnow(),
         )
         db.add(dup)
         with pytest.raises(IntegrityError):
@@ -239,7 +240,7 @@ def test_lost_lease_and_late_report_cannot_release_another_attempts_gpu_lease(ap
     assert first_assignment["allocation"]["gpu_uuids"] == ["GPU-sole-0"]
 
     # Expire attempt 1's lease -> LOST releases GPU-sole-0, scheduler immediately reassigns to attempt 2
-    later = datetime.utcnow() + timedelta(seconds=120)
+    later = utcnow() + timedelta(seconds=120)
     # Refresh server heartbeat so node stays ONLINE while attempt 1's lease expires
     api.heartbeat(host, running=[])
     report = api.schedule(later)

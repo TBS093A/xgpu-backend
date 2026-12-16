@@ -13,6 +13,7 @@ from xgpu.audit.service import record_audit
 from xgpu.auth.deps import get_current_active_user
 from xgpu.authz.guards import load_editable, load_readable, load_removable
 from xgpu.authz.policy import SERVERS, visible
+from xgpu.clock import utcnow
 from xgpu.compute.drain import drain_active_attempts
 from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.live import present_server, present_servers
@@ -31,7 +32,7 @@ from xgpu.compute.schemas import (
 from xgpu.db import get_db
 from xgpu.events.outbox import emit, server_topic
 from xgpu.identity.models import User
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 
 router = APIRouter(tags=["servers"])
 
@@ -191,7 +192,7 @@ def cordon_server(
         NodeLifecycleState.CORDONED,
         action="cordon",
         reason=data.reason or "cordoned by operator",
-        now=datetime.utcnow(),
+        now=utcnow(),
     )
     db.commit()
     db.refresh(server)
@@ -214,7 +215,7 @@ def uncordon_server(
         NodeLifecycleState.SCHEDULABLE,
         action="uncordon",
         reason=data.reason,
-        now=datetime.utcnow(),
+        now=utcnow(),
     )
     db.commit()
     db.refresh(server)
@@ -229,7 +230,7 @@ def drain_server(
     db: Session = Depends(get_db),
 ):
     """Cordon node and gracefully checkpoint/evict active attempts within ``grace_seconds`` (S05 + T04)."""
-    now = datetime.utcnow()
+    now = utcnow()
     server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
     reason = data.reason or "node drain"
     remaining = drain_active_attempts(db, server, now, f"node draining: {reason}", data.grace_seconds)
@@ -266,7 +267,7 @@ def enter_maintenance(
         NodeLifecycleState.MAINTENANCE,
         action="maintenance",
         reason=data.reason or "scheduled maintenance",
-        now=datetime.utcnow(),
+        now=utcnow(),
     )
     db.commit()
     db.refresh(server)
@@ -281,7 +282,7 @@ def quarantine_server(
     db: Session = Depends(get_db),
 ):
     """Isolate an unhealthy node into QUARANTINED state; requires explicit manual unquarantine (S05)."""
-    now = datetime.utcnow()
+    now = utcnow()
     server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
     if data.drain_active:
         drain_active_attempts(db, server, now, f"node quarantined: {data.reason}", data.grace_seconds)
@@ -318,7 +319,7 @@ def unquarantine_server(
         target,
         action="unquarantine",
         reason=data.reason or "unquarantined by operator",
-        now=datetime.utcnow(),
+        now=utcnow(),
         allow_unquarantine=True,
     )
     db.commit()

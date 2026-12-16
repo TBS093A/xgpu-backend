@@ -1,38 +1,39 @@
-"""Resource-Measured Project Quotas & Atomic Gang Reservation (Stage F1: S02).
+"""Project resource quotas (S02): the one place that decides how much a project may use.
 
-Design invariants (per S02):
-- Quotas are measured in concrete compute resources (``max_gpus``, ``max_cpu_cores``, ``max_ram_mb``,
-  ``max_concurrent_jobs``, ``max_gpu_hours``) per Project, strictly separated from monetary credits
-  and from guaranteed resource minimums (``guaranteed_min_gpus``), and NOT bolted onto ``max_guest_tasks``.
-- Reservation is atomic inside a row-locked transaction (``SELECT ... FOR UPDATE`` on the project's
-  ``ProjectResourceQuota`` row), guaranteeing that concurrent submits NEVER exceed quota and that
-  multi-task gangs atomically reserve the sum of all gang member resources.
-- Lowering a project's quota limit follows an explicit ``LimitReductionPolicy``:
-  ``ALLOW_EXISTING_BLOCK_NEW`` (existing jobs continue, new submits blocked until under limit) or
-  ``PREEMPT_EXCESS`` (flags newest excess active reservations for preemption).
-- REST API ``GET/PUT /projects/{project_id}/quotas`` exposes ``used``, ``reserved``, ``limit``,
-  and ``available`` per resource dimension.
+- A quota is per Project, in concrete resources (``max_gpus``, ``max_cpu_cores``, ``max_ram_mb``,
+  ``max_concurrent_jobs``, ``max_gpu_hours``), separate from monetary credits and budgets
+  (``xgpu.billing``), from the guaranteed minimum (``guaranteed_min_gpus``) and from the guest-task
+  limit of users (``xgpu.quotas``).
+- **A project without a configured quota has no limits.** A quota exists once a project admin sets
+  one (``PUT /projects/{project_id}/quotas``); nothing else creates the row.
+- **At submit** (``reserve_project_quota``, from ``jobs.service.submit_job``), under the quota row
+  lock: the number of active jobs, the GPU-hours used, and that the job's largest gang fits the
+  limits at all. The job then holds a reservation until it ends (``release_project_quota``), which
+  also adds the GPU-hours it used.
+- **In the scheduler** (``ProjectQuotaUsage``, from the reconciler and the placement planner): a
+  gang starts only if the GPUs, CPU and RAM the project's active attempts hold, plus the gang's,
+  stay within the limits. Otherwise the group waits with pending reason ``QUOTA``.
+- Lowering a limit follows ``LimitReductionPolicy``: ``ALLOW_EXISTING_BLOCK_NEW`` (running work goes
+  on; new work waits or is refused) or ``PREEMPT_EXCESS`` (names the newest jobs over the limit).
+- ``GET/PUT /projects/{project_id}/quotas`` (``xgpu.quotas_api``) shows ``limit``, ``used`` (held by
+  active attempts, and running jobs), ``reserved`` (jobs waiting to start) and ``available``.
 """
 
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Session
 
-from xgpu.auth.deps import get_current_principal
-from xgpu.auth.principal import Principal
-from xgpu.db import Base, get_db
-from xgpu.tenancy.models import Project
-from xgpu.tenancy.service import can_manage_project, require_project_access
-
-router = APIRouter(tags=["quotas"])
+from xgpu.clock import utcnow
+from xgpu.db import Base
+from xgpu.scheduling.resources import ResourceRequest
+from xgpu.scheduling.selectors import PendingReason, PlacementDecision
 
 
 class LimitReductionPolicy(str, enum.Enum):
@@ -58,11 +59,14 @@ class ProjectResourceQuota(Base):
         nullable=False,
         default=LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW,
     )
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class ProjectQuotaReservation(Base):
-    """Active resource reservation held by a submitted/running job (gang = sum of tasks) (S02)."""
+    """An admitted job of a project with a quota, from submit until it ends (S02).
+
+    ``gpus``/``cpu_cores``/``ram_mb`` are the job's largest gang: what it needs at once to start.
+    """
 
     __tablename__ = "project_quota_reservations"
 
@@ -74,12 +78,12 @@ class ProjectQuotaReservation(Base):
     ram_mb = Column(Integer, nullable=False, default=0)
     is_running = Column(Boolean, nullable=False, default=False)
     active = Column(Boolean, nullable=False, default=True, index=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     released_at = Column(DateTime, nullable=True)
 
 
 class QuotaExceededError(RuntimeError):
-    """Raised when an atomic resource reservation would exceed the project's quota."""
+    """A job would exceed its project's quota at submit."""
 
     def __init__(self, message: str, *, resource: str) -> None:
         super().__init__(message)
@@ -89,7 +93,7 @@ class QuotaExceededError(RuntimeError):
 
 @dataclass(frozen=True)
 class QuotaDemand:
-    """Resource demand for a job; for a gang of N tasks, supply per-task * N (gang sum)."""
+    """Resources a gang needs at once: per-task amounts times the gang size."""
 
     gpus: int
     cpu_cores: float
@@ -115,28 +119,38 @@ class QuotaDemand:
             estimated_gpu_hours=total_gpus * max(0.0, float(estimated_hours)),
         )
 
+    @classmethod
+    def for_request(cls, req: ResourceRequest, gang_size: int) -> QuotaDemand:
+        """A gang of ``gang_size`` tasks, each asking for ``req``."""
+        return cls.for_gang(
+            gang_size=gang_size,
+            gpus_per_task=req.effective_gpu_count,
+            cpu_per_task=req.cpu_cores,
+            ram_mb_per_task=req.ram_mb,
+        )
+
+
+def configured_quota(db: Session, project_id: int, *, lock: bool = False) -> ProjectResourceQuota | None:
+    """The project's quota, or None when no limits were set for it."""
+    query = db.query(ProjectResourceQuota).filter(ProjectResourceQuota.project_id == project_id)
+    if lock:
+        query = query.with_for_update()
+    return query.first()
+
 
 def _get_or_create_quota_locked(db: Session, project_id: int) -> ProjectResourceQuota:
-    quota = (
-        db.query(ProjectResourceQuota)
-        .filter(ProjectResourceQuota.project_id == project_id)
-        .with_for_update()
-        .first()
-    )
+    quota = configured_quota(db, project_id, lock=True)
     if quota is None:
-        quota = ProjectResourceQuota(project_id=project_id, updated_at=datetime.utcnow())
+        quota = ProjectResourceQuota(project_id=project_id, updated_at=utcnow())
         db.add(quota)
         db.flush()
-        quota = (
-            db.query(ProjectResourceQuota)
-            .filter(ProjectResourceQuota.project_id == project_id)
-            .with_for_update()
-            .one()
-        )
+        quota = configured_quota(db, project_id, lock=True)
+        assert quota is not None
     return quota
 
 
 def _aggregate_reservations(db: Session, project_id: int) -> dict[str, dict[str, float | int]]:
+    """Admitted jobs, split into running (``used``) and waiting to start (``reserved``)."""
     rows = (
         db.query(
             ProjectQuotaReservation.is_running,
@@ -163,6 +177,9 @@ def _aggregate_reservations(db: Session, project_id: int) -> dict[str, dict[str,
     return {"used": used, "reserved": reserved}
 
 
+# --- at submit ----------------------------------------------------------------------------------
+
+
 def reserve_project_quota(
     db: Session,
     *,
@@ -170,9 +187,17 @@ def reserve_project_quota(
     job_id: str,
     demand: QuotaDemand,
     is_running: bool = False,
-) -> ProjectQuotaReservation:
-    """Atomically validate and reserve project quota under row lock (S02)."""
-    quota = _get_or_create_quota_locked(db, project_id)
+) -> ProjectQuotaReservation | None:
+    """Admit a job whose largest gang needs ``demand``, under the quota row lock.
+
+    Returns None when the project has no quota. Raises ``QuotaExceededError`` when the project
+    already has ``max_concurrent_jobs`` active jobs, when the gang alone needs more than a limit
+    (it could never start), or when a GPU job meets used-up GPU-hours. How much the project holds
+    at once is checked when the scheduler places work (``ProjectQuotaUsage``).
+    """
+    quota = configured_quota(db, project_id, lock=True)
+    if quota is None:
+        return None
     existing = (
         db.query(ProjectQuotaReservation)
         .filter(ProjectQuotaReservation.job_id == job_id, ProjectQuotaReservation.active.is_(True))
@@ -183,34 +208,33 @@ def reserve_project_quota(
 
     agg = _aggregate_reservations(db, project_id)
     total_jobs = int(agg["used"]["jobs"]) + int(agg["reserved"]["jobs"])
-    total_gpus = int(agg["used"]["gpus"]) + int(agg["reserved"]["gpus"])
-    total_cpu = float(agg["used"]["cpu_cores"]) + float(agg["reserved"]["cpu_cores"])
-    total_ram = int(agg["used"]["ram_mb"]) + int(agg["reserved"]["ram_mb"])
-
     if total_jobs + 1 > quota.max_concurrent_jobs:
         raise QuotaExceededError(
             f"Project {project_id} concurrent jobs quota exceeded ({total_jobs + 1} > {quota.max_concurrent_jobs})",
             resource="concurrent_jobs",
         )
-    if total_gpus + demand.gpus > quota.max_gpus:
+    if demand.gpus > quota.max_gpus:
         raise QuotaExceededError(
-            f"Project {project_id} GPU quota exceeded ({total_gpus + demand.gpus} > {quota.max_gpus})",
+            f"Project {project_id} GPU quota exceeded: a task group needs {demand.gpus} GPUs at once "
+            f"> {quota.max_gpus}",
             resource="gpus",
         )
-    if total_cpu + demand.cpu_cores > quota.max_cpu_cores:
+    if demand.cpu_cores > quota.max_cpu_cores:
         raise QuotaExceededError(
-            f"Project {project_id} CPU quota exceeded ({total_cpu + demand.cpu_cores:.1f} > {quota.max_cpu_cores:.1f})",
+            f"Project {project_id} CPU quota exceeded: a task group needs {demand.cpu_cores:.1f} cores at once "
+            f"> {quota.max_cpu_cores:.1f}",
             resource="cpu_cores",
         )
-    if total_ram + demand.ram_mb > quota.max_ram_mb:
+    if demand.ram_mb > quota.max_ram_mb:
         raise QuotaExceededError(
-            f"Project {project_id} RAM quota exceeded ({total_ram + demand.ram_mb} > {quota.max_ram_mb} MiB)",
+            f"Project {project_id} RAM quota exceeded: a task group needs {demand.ram_mb} MiB at once "
+            f"> {quota.max_ram_mb} MiB",
             resource="ram_mb",
         )
-    if quota.used_gpu_hours + demand.estimated_gpu_hours > quota.max_gpu_hours:
+    projected_hours = quota.used_gpu_hours + demand.estimated_gpu_hours
+    if demand.gpus > 0 and (projected_hours > quota.max_gpu_hours or quota.used_gpu_hours >= quota.max_gpu_hours):
         raise QuotaExceededError(
-            f"Project {project_id} GPU-hours quota exceeded "
-            f"({quota.used_gpu_hours + demand.estimated_gpu_hours:.2f} > {quota.max_gpu_hours:.2f})",
+            f"Project {project_id} GPU-hours quota exceeded ({projected_hours:.2f} of {quota.max_gpu_hours:.2f})",
             resource="gpu_hours",
         )
 
@@ -222,7 +246,7 @@ def reserve_project_quota(
         ram_mb=demand.ram_mb,
         is_running=is_running,
         active=True,
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
     )
     db.add(res)
     db.flush()
@@ -240,6 +264,7 @@ def mark_reservation_running(db: Session, job_id: str) -> None:
 
 
 def release_project_quota(db: Session, *, job_id: str, gpu_hours_consumed: float = 0.0) -> None:
+    """End a job's reservation and add the GPU-hours it used to its project."""
     res = (
         db.query(ProjectQuotaReservation)
         .filter(ProjectQuotaReservation.job_id == job_id, ProjectQuotaReservation.active.is_(True))
@@ -248,12 +273,102 @@ def release_project_quota(db: Session, *, job_id: str, gpu_hours_consumed: float
     )
     if res is None:
         return
-    quota = _get_or_create_quota_locked(db, res.project_id)
+    quota = configured_quota(db, res.project_id, lock=True)
     res.active = False
-    res.released_at = datetime.utcnow()
-    if gpu_hours_consumed > 0:
+    res.released_at = utcnow()
+    if quota is not None and gpu_hours_consumed > 0:
         quota.used_gpu_hours = float(quota.used_gpu_hours) + float(gpu_hours_consumed)
     db.flush()
+
+
+def gpu_hours_used(attempts: Iterable[Any], now: datetime) -> float:
+    """GPU-hours of ``attempts``: each one's GPUs times the time from its start to its end (or ``now``)."""
+    total = 0.0
+    for attempt in attempts:
+        gpus = len(attempt.allocated_gpu_uuids or ())
+        started = attempt.started_at
+        if not gpus or started is None:
+            continue
+        seconds = max(0.0, ((attempt.finished_at or now) - started).total_seconds())
+        total += gpus * seconds / 3600.0
+    return total
+
+
+# --- in the scheduler ---------------------------------------------------------------------------
+
+
+def held_resources(db: Session, project_ids: Iterable[int]) -> dict[int, QuotaDemand]:
+    """GPUs, CPU and RAM that the active attempts of each project's jobs hold now."""
+    from xgpu.jobs.domain import ATTEMPT_ACTIVE
+    from xgpu.jobs.models import Attempt, Job, Task
+
+    ids = set(project_ids)
+    if not ids:
+        return {}
+    rows = (
+        db.query(Job.project_id, Attempt.allocated_gpu_uuids, Attempt.allocated_cpu_cores, Attempt.allocated_ram_mb)
+        .join(Task, Task.job_id == Job.id)
+        .join(Attempt, Attempt.task_id == Task.id)
+        .filter(Job.project_id.in_(ids), Attempt.status.in_(list(ATTEMPT_ACTIVE)))
+        .all()
+    )
+    totals: dict[int, tuple[int, float, int]] = {pid: (0, 0.0, 0) for pid in ids}
+    for project_id, gpu_uuids, cpu, ram in rows:
+        gpus, cores, mib = totals[project_id]
+        totals[project_id] = (gpus + len(gpu_uuids or ()), cores + float(cpu or 0.0), mib + int(ram or 0))
+    return {pid: QuotaDemand(gpus=g, cpu_cores=c, ram_mb=r) for pid, (g, c, r) in totals.items()}
+
+
+class ProjectQuotaUsage:
+    """What each project may still start in one scheduling pass."""
+
+    def __init__(self, db: Session, project_ids: Iterable[int | None]) -> None:
+        ids = {pid for pid in project_ids if pid is not None}
+        quotas = db.query(ProjectResourceQuota).filter(ProjectResourceQuota.project_id.in_(ids)).all() if ids else []
+        self.limits: dict[int, ProjectResourceQuota] = {q.project_id: q for q in quotas}
+        self.held = held_resources(db, self.limits)
+
+    def allows(self, project_id: int | None, demand: QuotaDemand) -> bool:
+        quota = self.limits.get(project_id) if project_id is not None else None
+        if quota is None:
+            return True
+        held = self.held[project_id]
+        return (
+            held.gpus + demand.gpus <= quota.max_gpus
+            and held.cpu_cores + demand.cpu_cores <= quota.max_cpu_cores + 1e-6
+            and held.ram_mb + demand.ram_mb <= quota.max_ram_mb
+        )
+
+    def take(self, project_id: int | None, demand: QuotaDemand) -> None:
+        if project_id is None or project_id not in self.limits:
+            return
+        held = self.held[project_id]
+        self.held[project_id] = QuotaDemand(
+            gpus=held.gpus + demand.gpus,
+            cpu_cores=held.cpu_cores + demand.cpu_cores,
+            ram_mb=held.ram_mb + demand.ram_mb,
+        )
+
+    def pending_decision(self, project_id: int | None, demand: QuotaDemand, gang_size: int) -> PlacementDecision | None:
+        """A ``QUOTA`` pending decision when the gang would take the project over its quota, else None."""
+        if self.allows(project_id, demand):
+            return None
+        quota = self.limits[project_id]
+        held = self.held[project_id]
+        return PlacementDecision(
+            schedulable=False,
+            pending_reason=PendingReason.QUOTA,
+            detail=(
+                f"Project {project_id} quota: holds {held.gpus}/{quota.max_gpus} GPUs, "
+                f"{held.cpu_cores:g}/{quota.max_cpu_cores:g} CPU cores, {held.ram_mb}/{quota.max_ram_mb} MiB; "
+                f"this group needs {demand.gpus} GPUs, {demand.cpu_cores:g} cores, {demand.ram_mb} MiB"
+            ),
+            quota_blocked=True,
+            gang_size=gang_size,
+        )
+
+
+# --- changing limits and reading them -----------------------------------------------------------
 
 
 def update_project_quota(
@@ -268,7 +383,7 @@ def update_project_quota(
     guaranteed_min_gpus: int | None = None,
     limit_reduction_policy: LimitReductionPolicy | None = None,
 ) -> tuple[ProjectResourceQuota, list[str]]:
-    """Update quota limits and apply explicit LimitReductionPolicy to existing active jobs (S02)."""
+    """Set the project's limits (creating its quota) and apply ``LimitReductionPolicy`` to active jobs."""
     quota = _get_or_create_quota_locked(db, project_id)
     if max_gpus is not None:
         quota.max_gpus = max_gpus
@@ -286,7 +401,7 @@ def update_project_quota(
         quota.guaranteed_min_gpus = guaranteed_min_gpus
     if limit_reduction_policy is not None:
         quota.limit_reduction_policy = limit_reduction_policy
-    quota.updated_at = datetime.utcnow()
+    quota.updated_at = utcnow()
     db.flush()
 
     preempt_candidates: list[str] = []
@@ -311,29 +426,42 @@ def update_project_quota(
     return quota, preempt_candidates
 
 
+_UNLIMITED = {"gpus": None, "cpu_cores": None, "ram_mb": None, "concurrent_jobs": None, "gpu_hours": None}
+
+
 def quota_summary(db: Session, project_id: int) -> dict[str, Any]:
-    quota = db.get(ProjectResourceQuota, project_id)
-    if quota is None:
-        quota = ProjectResourceQuota(
-            project_id=project_id,
-            max_gpus=8,
-            max_cpu_cores=64.0,
-            max_ram_mb=262144,
-            max_concurrent_jobs=16,
-            max_gpu_hours=1000.0,
-            used_gpu_hours=0.0,
-            guaranteed_min_gpus=0,
-            limit_reduction_policy=LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW,
-        )
+    """Limits, use and what is left. Without a configured quota, ``limit`` and ``available`` are None."""
+    quota = configured_quota(db, project_id)
+    held = held_resources(db, [project_id])[project_id]
     agg = _aggregate_reservations(db, project_id)
-    used = agg["used"]
-    reserved = agg["reserved"]
-    committed_gpus = int(used["gpus"]) + int(reserved["gpus"])
-    committed_cpu = float(used["cpu_cores"]) + float(reserved["cpu_cores"])
-    committed_ram = int(used["ram_mb"]) + int(reserved["ram_mb"])
-    committed_jobs = int(used["jobs"]) + int(reserved["jobs"])
-    return {
+    used_jobs, reserved = int(agg["used"]["jobs"]), agg["reserved"]
+    used_hours = float(quota.used_gpu_hours) if quota is not None else 0.0
+    summary: dict[str, Any] = {
         "project_id": project_id,
+        "used": {
+            "gpus": held.gpus,
+            "cpu_cores": held.cpu_cores,
+            "ram_mb": held.ram_mb,
+            "concurrent_jobs": used_jobs,
+            "gpu_hours": round(used_hours, 4),
+        },
+        "reserved": {
+            "gpus": reserved["gpus"],
+            "cpu_cores": reserved["cpu_cores"],
+            "ram_mb": reserved["ram_mb"],
+            "concurrent_jobs": reserved["jobs"],
+        },
+    }
+    if quota is None:
+        return {
+            **summary,
+            "limit": dict(_UNLIMITED),
+            "guaranteed_min_gpus": 0,
+            "limit_reduction_policy": LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW.value,
+            "available": dict(_UNLIMITED),
+        }
+    return {
+        **summary,
         "limit": {
             "gpus": quota.max_gpus,
             "cpu_cores": quota.max_cpu_cores,
@@ -343,75 +471,11 @@ def quota_summary(db: Session, project_id: int) -> dict[str, Any]:
         },
         "guaranteed_min_gpus": quota.guaranteed_min_gpus,
         "limit_reduction_policy": quota.limit_reduction_policy.value,
-        "used": {
-            "gpus": used["gpus"],
-            "cpu_cores": used["cpu_cores"],
-            "ram_mb": used["ram_mb"],
-            "concurrent_jobs": used["jobs"],
-            "gpu_hours": round(float(quota.used_gpu_hours), 4),
-        },
-        "reserved": {
-            "gpus": reserved["gpus"],
-            "cpu_cores": reserved["cpu_cores"],
-            "ram_mb": reserved["ram_mb"],
-            "concurrent_jobs": reserved["jobs"],
-        },
         "available": {
-            "gpus": max(0, quota.max_gpus - committed_gpus),
-            "cpu_cores": max(0.0, quota.max_cpu_cores - committed_cpu),
-            "ram_mb": max(0, quota.max_ram_mb - committed_ram),
-            "concurrent_jobs": max(0, quota.max_concurrent_jobs - committed_jobs),
-            "gpu_hours": max(0.0, round(float(quota.max_gpu_hours - quota.used_gpu_hours), 4)),
+            "gpus": max(0, quota.max_gpus - held.gpus),
+            "cpu_cores": max(0.0, quota.max_cpu_cores - held.cpu_cores),
+            "ram_mb": max(0, quota.max_ram_mb - held.ram_mb),
+            "concurrent_jobs": max(0, quota.max_concurrent_jobs - used_jobs - int(reserved["jobs"])),
+            "gpu_hours": max(0.0, round(float(quota.max_gpu_hours - used_hours), 4)),
         },
     }
-
-
-class ProjectQuotaUpdateSchema(BaseModel):
-    max_gpus: int | None = Field(default=None, ge=0, le=10000)
-    max_cpu_cores: float | None = Field(default=None, ge=0.0, le=1_000_000.0)
-    max_ram_mb: int | None = Field(default=None, ge=0)
-    max_concurrent_jobs: int | None = Field(default=None, ge=0, le=100000)
-    max_gpu_hours: float | None = Field(default=None, ge=0.0)
-    guaranteed_min_gpus: int | None = Field(default=None, ge=0, le=10000)
-    limit_reduction_policy: LimitReductionPolicy | None = None
-
-
-@router.get("/projects/{project_id}/quotas")
-def get_project_quotas(
-    project_id: int,
-    principal: Principal = Depends(get_current_principal),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_project_access(db, principal, project_id, write=False)
-    return quota_summary(db, project_id)
-
-
-@router.put("/projects/{project_id}/quotas")
-def put_project_quotas(
-    project_id: int,
-    body: ProjectQuotaUpdateSchema,
-    principal: Principal = Depends(get_current_principal),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    if db.get(Project, project_id) is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if not can_manage_project(db, principal, project_id):
-        raise HTTPException(status_code=403, detail="Project admin permission required")
-    try:
-        _quota, preempt_jobs = update_project_quota(
-            db,
-            project_id=project_id,
-            max_gpus=body.max_gpus,
-            max_cpu_cores=body.max_cpu_cores,
-            max_ram_mb=body.max_ram_mb,
-            max_concurrent_jobs=body.max_concurrent_jobs,
-            max_gpu_hours=body.max_gpu_hours,
-            guaranteed_min_gpus=body.guaranteed_min_gpus,
-            limit_reduction_policy=body.limit_reduction_policy,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    db.commit()
-    summary = quota_summary(db, project_id)
-    summary["preempt_excess_job_ids"] = preempt_jobs
-    return summary

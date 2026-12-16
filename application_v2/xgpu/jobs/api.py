@@ -14,16 +14,17 @@ from xgpu.auth.deps import get_current_principal, principal_user, require_princi
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import JOBS, can_read, visible
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal, get_db
 from xgpu.events.outbox import job_topic
-from xgpu.idempotency import submit_once
+from xgpu.web.idempotency import submit_once
 from xgpu.jobs import service
 from xgpu.jobs.domain import JOB_TERMINAL, JobStatus
 from xgpu.jobs.models import Job
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
-from xgpu.storage.files import FileSchema, file_page, folder_query
+from xgpu.web.files import FileSchema, file_page, folder_query
 from xgpu.tenancy.service import require_project_access
 from xgpu.workloads.base import all_workloads, get_workload
 from xgpu.workloads.python_runtime import with_python_choices
@@ -314,7 +315,7 @@ def cancel_job(
     db: Session = Depends(get_db),
 ):
     job = load_editable(db, principal, JOBS, job_id, for_update=True)
-    service.cancel_job(db, job, datetime.utcnow())
+    service.cancel_job(db, job, utcnow())
     db.commit()
     return _detail(job)
 
@@ -433,7 +434,7 @@ def job_outputs(
     """Files the job produced (all of them, or those in ``folder``, e.g. ``labels/``), in name
     order, each with a presigned download link. When an accepted manifest is published, only
     files from accepted attempts are returned (late uploads from lost retries are ignored)."""
-    from xgpu.pagination import page_of
+    from xgpu.web.pagination import page_of
     from xgpu.workloads.outputs import read_published_manifest
 
     job = load_readable(db, principal, JOBS, job_id)

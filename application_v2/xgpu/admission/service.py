@@ -17,11 +17,12 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.admission.models import AdmissionDecision, AdmissionState, ScanRun, ScanRunStatus, SourceSnapshot
 from xgpu.audit.service import record_audit
+from xgpu.clock import utcnow
+from xgpu.errors import AccessDeniedError, InvalidInputError, NotFoundError
 from xgpu.events.outbox import emit
 
 ADMISSION_TOPIC = "admission"
@@ -31,12 +32,11 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 def _validate_pinned_refs(*, commit_sha: str, artifact_digest: str, registry_ref: str | None) -> None:
     if not _SHA_RE.match(commit_sha):
-        raise HTTPException(status_code=422, detail="commit_sha must be a pinned 40-char lowercase hex SHA")
+        raise InvalidInputError(detail="commit_sha must be a pinned 40-char lowercase hex SHA")
     if not _DIGEST_RE.match(artifact_digest):
-        raise HTTPException(status_code=422, detail="artifact_digest must be a sha256:<64-hex> digest")
+        raise InvalidInputError(detail="artifact_digest must be a sha256:<64-hex> digest")
     if registry_ref is not None and "@sha256:" not in registry_ref:
-        raise HTTPException(
-            status_code=422,
+        raise InvalidInputError(
             detail="registry_ref must be digest-pinned ('...@sha256:...'); mutable tags are forbidden",
         )
 
@@ -65,7 +65,7 @@ def register_snapshot_and_scan(
     now: datetime | None = None,
 ) -> tuple[SourceSnapshot, ScanRun]:
     """Persist an immutable SourceSnapshot and its Quarantine ScanRun report."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     _validate_pinned_refs(commit_sha=commit_sha, artifact_digest=artifact_digest, registry_ref=registry_ref)
 
     snapshot = SourceSnapshot(
@@ -132,29 +132,27 @@ def decide_admission(
     now: datetime | None = None,
 ) -> AdmissionDecision:
     """Create a project- and profile-scoped AdmissionDecision pinned to ``(snapshot_id, scan_run_id)``."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     snapshot = db.get(SourceSnapshot, snapshot_id)
     scan = db.get(ScanRun, scan_run_id)
     if snapshot is None or scan is None or scan.snapshot_id != snapshot.id:
-        raise HTTPException(status_code=404, detail="Snapshot or matching ScanRun not found")
+        raise NotFoundError(detail="Snapshot or matching ScanRun not found")
     if snapshot.project_id != project_id:
-        raise HTTPException(status_code=403, detail="Snapshot belongs to a different project")
+        raise AccessDeniedError(detail="Snapshot belongs to a different project")
     if snapshot.runtime_profile != runtime_profile:
-        raise HTTPException(
-            status_code=422,
+        raise InvalidInputError(
             detail=f"Runtime profile mismatch: snapshot scanned for {snapshot.runtime_profile!r}, not {runtime_profile!r}",
         )
 
     state = AdmissionState.REJECTED
     if approve:
         if not snapshot.signature_verified:
-            raise HTTPException(status_code=403, detail="Cannot approve artifact whose signature/provenance is unverified")
+            raise AccessDeniedError(detail="Cannot approve artifact whose signature/provenance is unverified")
         if scan.status == ScanRunStatus.ERROR:
-            raise HTTPException(status_code=403, detail="Cannot approve a scan in ERROR state")
+            raise AccessDeniedError(detail="Cannot approve a scan in ERROR state")
         if scan.status in (ScanRunStatus.VULNERABLE, ScanRunStatus.PARTIAL):
             if not (exception_owner and exception_reason):
-                raise HTTPException(
-                    status_code=403,
+                raise AccessDeniedError(
                     detail=f"Scan status {scan.status.value} cannot be approved without explicit exception_owner and exception_reason",
                 )
             # Exceptions must be strictly time-bounded (max 72h)
@@ -213,14 +211,13 @@ def verify_dispatch_admission(
     Raises HTTP 403 on any drift (tag/digest/SHA/adapter/profile/deps), missing signature,
     expired decision, revoked decision, or project mismatch.
     """
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     if registry_ref is not None and "@sha256:" not in registry_ref:
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail="Admission denied: mutable registry tags are forbidden; dispatch requires @sha256 digest",
         )
     if not _DIGEST_RE.match(artifact_digest):
-        raise HTTPException(status_code=403, detail="Admission denied: artifact_digest must be sha256:<64-hex>")
+        raise AccessDeniedError(detail="Admission denied: artifact_digest must be sha256:<64-hex>")
 
     decisions = (
         db.query(AdmissionDecision)
@@ -234,8 +231,7 @@ def verify_dispatch_admission(
         .all()
     )
     if not decisions:
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=(
                 f"Admission denied: no approved decision for digest {artifact_digest} "
                 f"in project={project_id}, profile={runtime_profile!r}"
@@ -247,37 +243,35 @@ def verify_dispatch_admission(
     scan = latest.scan_run
 
     if latest.state == AdmissionState.REVOKED:
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=f"Admission REVOKED: {latest.revoked_reason or 'advisory revocation'}",
         )
     if latest.state != AdmissionState.APPROVED:
-        raise HTTPException(status_code=403, detail=f"Admission denied: decision state is {latest.state.value}")
+        raise AccessDeniedError(detail=f"Admission denied: decision state is {latest.state.value}")
     if now >= latest.expires_at:
         latest.state = AdmissionState.EXPIRED
         db.flush()
-        raise HTTPException(status_code=403, detail="Admission EXPIRED: re-scan and re-approval required")
+        raise AccessDeniedError(detail="Admission EXPIRED: re-scan and re-approval required")
     if not snapshot.signature_verified:
-        raise HTTPException(status_code=403, detail="Admission denied: artifact signature verification missing")
+        raise AccessDeniedError(detail="Admission denied: artifact signature verification missing")
     if scan.status == ScanRunStatus.ERROR:
-        raise HTTPException(status_code=403, detail="Admission denied: scan status is ERROR")
+        raise AccessDeniedError(detail="Admission denied: scan status is ERROR")
     if scan.status in (ScanRunStatus.VULNERABLE, ScanRunStatus.PARTIAL) and not (
         latest.exception_owner and latest.exception_reason
     ):
-        raise HTTPException(
-            status_code=403,
+        raise AccessDeniedError(
             detail=f"Admission denied: scan status {scan.status.value} lacks valid exception",
         )
 
     # Strict pin verification against post-scan tampering
     if commit_sha is not None and snapshot.commit_sha != commit_sha:
-        raise HTTPException(status_code=403, detail="Admission denied: commit_sha changed after scan")
+        raise AccessDeniedError(detail="Admission denied: commit_sha changed after scan")
     if adapter_version is not None and snapshot.adapter_version != adapter_version:
-        raise HTTPException(status_code=403, detail="Admission denied: adapter_version changed after scan")
+        raise AccessDeniedError(detail="Admission denied: adapter_version changed after scan")
     if dependency_digest is not None and snapshot.dependency_digest != dependency_digest:
-        raise HTTPException(status_code=403, detail="Admission denied: dependency_digest changed after scan")
+        raise AccessDeniedError(detail="Admission denied: dependency_digest changed after scan")
     if registry_ref is not None and snapshot.registry_ref and snapshot.registry_ref != registry_ref:
-        raise HTTPException(status_code=403, detail="Admission denied: registry_ref does not match approved internal digest")
+        raise AccessDeniedError(detail="Admission denied: registry_ref does not match approved internal digest")
 
     return latest
 
@@ -292,10 +286,10 @@ def revoke_decision(
     now: datetime | None = None,
 ) -> AdmissionDecision:
     """Revoke an active AdmissionDecision, blocking future starts and creating an explicit drain/stop plan."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     decision = db.get(AdmissionDecision, decision_id)
     if decision is None:
-        raise HTTPException(status_code=404, detail="AdmissionDecision not found")
+        raise NotFoundError(detail="AdmissionDecision not found")
 
     instances = list(running_instance_ids or [])
     drain_plan = {
@@ -344,7 +338,7 @@ def revoke_by_advisory(
     now: datetime | None = None,
 ) -> list[AdmissionDecision]:
     """Re-evaluate active APPROVED decisions against a newly published CVE/package advisory and revoke matches (SEC08)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     active = db.query(AdmissionDecision).filter(AdmissionDecision.state == AdmissionState.APPROVED).all()
     revoked: list[AdmissionDecision] = []
     inst_map = running_instances_by_decision or {}

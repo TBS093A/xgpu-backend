@@ -1,4 +1,4 @@
-# Render App Backend Microservices
+# xgpu backend
 
 ## Run it (docker compose)
 
@@ -272,7 +272,7 @@ The work is split into loops by what each one catches. UI tests run only where t
 
 | Loop | When | What |
 |---|---|---|
-| `pre-merge` | every PR to develop (once per push), or by hand | secret scan, ruff, pytest, Semgrep, Trivy fs, image build + smoke test + Trivy image |
+| `pre-merge` | every PR to develop (once per push), or by hand | secret scan, ruff, layer contracts (import-linter), pytest with a coverage floor, the latest released plugin manifests against Core, Semgrep, Trivy fs, image build + smoke test + Trivy image |
 | `post-merge` | every merge to develop | the same gate on the merged commit, then the frontend's UI tests (`xgpu-frontend` `ui-e2e.yml`) against this backend image and the latest frontend release |
 | `release` | post-merge green | semver tag, master fast-forward, pushes **the image post-merge tested** (no rebuild), helm chart bump |
 
@@ -282,108 +282,22 @@ showing up in the next frontend PR.
 
 ## Structure
 
-```bash
+A modular monolith in `application_v2/` (package `xgpu`, ASGI entrypoint `main:app`), PostgreSQL
+with Alembic migrations, Redis Streams for events, and MinIO/S3 for files. Nodes run the Go agent
+from `xgpu-agent` and talk to `/agent/v1`. Plugins are separate services that Core calls over the
+plugin contract (`docs/architecture/plugin-contract-v1.md`).
 
-    ┌──────────────────────────────────────────────────────────────────────────────┐
-    │                               db.engine.nodes                                │
-    │ ┌──────────────────────┐                                                     │
-    │ │                      │                                                     │
-    │ │  node.db.engine.000  │  ┌──────────────────────┐                           │
-    │ │                      │  │                      │                           │
-    │ └──────────────────────┘  │  node.db.engine.001  │  ┌──────────────────────┐ │
-    │                           │                      │  │                      │ │
-    │                           └──────────────────────┘  │  node.db.engine.00X  │ │
-    │                                                     │                      │ │
-    │                                                     └──────────────────────┘ │
-    │                                                                              │
-    └────────────┬────────────────────────────────────────────────────┬────────────┘
-                 │                                                    │
-                 │                               renders registration │
-                 │                                models registration │
-                 │                                                    │
-                 │                                                    │
-                 │            ┌───────────────────────────────────────┴──────────────────────────────────────┐
-                 │            │                                 worker.nodes                                 │
-                 │            │ ┌──────────────────────┐                                                     │
-                 │            │ │                      │                                                     │
-                 │            │ │   node.worker.000    │  ┌──────────────────────┐                           │
- authentication  │            │ │                      │  │                      │                           │
-  authorization  │            │ └──────────────────────┘  │    node.worker.001   │  ┌──────────────────────┐ │
-user management  │            │                           │                      │  │                      │ │
-                 │            │                           └──────────────────────┘  │    node.worker.00X   │ │
-                 │            │                                                     │                      │ │
-                 │            │                                                     └──────────────────────┘ │
-                 │            │                                                                              │
-                 │            └───────────────────────────────────────┬──────────────────────────────────────┘
-                 │                                                    │
-                 │                                                    │
-                 │                                task initialization │
-                 │                                                    │
-                 │                                                    │
-    ┌────────────┴────────────────────────────────────────────────────┴────────────┐
-    │                                 master.nodes                                 │
-    │ ┌──────────────────────┐                                                     │
-    │ │                      │                                                     │
-    │ │    node.master.000   │  ┌──────────────────────┐                           │
-    │ │                      │  │                      │                           │
-    │ └──────────────────────┘  │    node.master.001   │  ┌──────────────────────┐ │
-    │                           │                      │  │                      │ │
-    │                           └──────────────────────┘  │    node.master.00X   │ │
-    │                                                     │                      │ │
-    │                                                     └──────────────────────┘ │
-    │                                                                              │
-    └──────────────────────────────────────────────────────────────────────────────┘
+| Area | Modules |
+|---|---|
+| Jobs and their state machines | `jobs/` (`domain.py` holds every transition), `pipelines/`, `sweeps/` |
+| Scheduling and nodes | `scheduling/` (reconciler, placement), `compute/` (servers, pools, import), `agent/` |
+| Workloads | `workloads/` (one module per workload type, shared plumbing in `base.py`) |
+| Access | `auth/`, `authz/` (`policy.py` holds every access rule), `identity/`, `groups/`, `tenancy/` |
+| Data | `catalog/`, `storage/` (presigned URLs only), `workspaces/`, `experiments/` |
+| Serving | `endpoints/` |
+| Money and limits | `billing/`, `quotas_policy.py` |
+| Platform | `plugins/`, `mcp/`, `admission/`, `secrets/`, `audit/`, `security/`, `verification/`, `telemetry/`, `events/` |
 
-```
-
-table source: 
- - https://dev.to/coderallan/how-to-spice-up-your-markdown-documents-2pjg
- - https://asciiflow.com/#/
-
-### Master Nodes
-
-Master Nodes communication duties:
- - from `Client` (REST) to `DB Engine Nodes` (gRPC): 
-   - authentication
-   - authorization
-   - user management (CRUD)
-   - models management (Upload + Download + Deletion)
-   - renders management (Download + Deletion)
- - to `Client` (WS) from `DB Engine Nodes` (gRPC):
-   - stream information about utilization resources (metrics)
- - from `Client` (REST) to `Worker Nodes` (gRPC):
-   - rendering tasks initialization
- - to `Client` (WS) from `Worker Nodes` (gRPC): 
-   - stream information about utilization resources (metrics)
-   - stream information about progress / errors / warnings of performed tasks
-
-### Worker Nodes
-
-Worker Nodes has shared volume with DB Engine Nodes where all of renders and models will be located.
-
-Worker Nodes communication duties:
- - from `Master Nodes` (gRPC):
-   - performing initialized task (from Master Nodes)
- - to `Master Nodes` (gRPC):
-   - stream information about utilization resources (metrics) 
- - to `DB Engine Nodes` (gRPC):
-   - renders initialization (rendering with save effects on shared volume)
-   - stream information about progress / errors / warnings of performed tasks (for trash-renders management automatization)
-
-### DB Engine Nodes
-
-DB Engine Nodes has shared volume with Worker Nodes.
-
-DB Engine communication duties:
- - from `Master Nodes` (gRPC):
-   - user management (CRUD)
-   - models management (Save + Download + Delete)
-   - renders management (Registering Tasks + Download + Delete)
- - from `Worker Nodes` (gRPC):
-   - renders initialization
-   - stream information about progress / errors / warnings of performed tasks (for trash-renders management automatization)
- - to `Master Nodes` (gRPC):
-   - stream information about utilization resources (metrics)
-   - stream information about progress / errors / warnings of performed tasks on `Worker Nodes` (for monitoring tasks progress)
-
-
+Each module keeps HTTP in its `api.py` and domain logic in its service and domain code;
+`application_v2/.importlinter` enforces that in CI. The engineering rules are in `CLAUDE.md` and
+`ROADMAP.md`, and the architecture notes are in `docs/architecture/`.

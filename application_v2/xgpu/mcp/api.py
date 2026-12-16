@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
 from xgpu.db import get_db
+from xgpu.errors import DomainError
 from xgpu.plugins.api import get_plugin_transport, get_policy_broker
 from xgpu.plugins.contract import CORE_API_VERSION, OperationMode, PluginManifest
 from xgpu.plugins.models import PluginInstallation, PluginState
@@ -163,7 +164,7 @@ def mcp_jsonrpc_endpoint(
             )
             db.commit()
             db.refresh(op)
-        except HTTPException as exc:
+        except (HTTPException, DomainError) as exc:
             db.rollback()
             rpc_code = -32003 if exc.status_code == 403 else (-32004 if exc.status_code == 404 else -32000)
             return _rpc_error(body.id, rpc_code, str(exc.detail), data={"http_status": exc.status_code})

@@ -16,6 +16,7 @@ from typing import Protocol
 
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.config import Settings, get_settings
 from xgpu.security.keys import KeyPurpose, resolve_key
 from xgpu.secrets.models import SecretKind, SecretRef, SecretVersion
@@ -160,7 +161,7 @@ class EncryptedDatabaseSecretStore:
         description: str | None = None,
         actor: str | None = None,
     ) -> SecretRef:
-        now = datetime.utcnow()
+        now = utcnow()
         ref = SecretRef(
             project_id=project_id,
             name=name,
@@ -195,7 +196,7 @@ class EncryptedDatabaseSecretStore:
         new_value: str,
         actor: str | None = None,
     ) -> SecretRef:
-        now = datetime.utcnow()
+        now = utcnow()
         next_ver = (secret_ref.current_version or 0) + 1
         ciphertext = self._cipher.encrypt(new_value, aad=_aad(secret_ref.project_id, secret_ref.name, next_ver))
         db.add(
@@ -240,7 +241,7 @@ class EncryptedDatabaseSecretStore:
         return ResolvedSecret(name=ref.name, kind=ref.kind, version=ver.version, value=plaintext)
 
     def revoke(self, db: Session, secret_ref: SecretRef, now: datetime | None = None) -> None:
-        now = now or datetime.utcnow()
+        now = now or utcnow()
         secret_ref.revoked_at = now
         db.query(SecretVersion).filter(
             SecretVersion.secret_id == secret_ref.id, SecretVersion.revoked_at.is_(None)

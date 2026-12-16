@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.tenancy.models import AccessToken
 
@@ -219,6 +220,6 @@ def test_service_account_and_scoped_pat_enforce_least_privilege_ttl_and_revocati
     assert exp_tok.status_code == 201
     with SessionLocal() as session:
         rec = session.get(AccessToken, exp_tok.json()["id"])
-        rec.expires_at = datetime.utcnow() - timedelta(seconds=5)
+        rec.expires_at = utcnow() - timedelta(seconds=5)
         session.commit()
     assert api.client.get(f"/jobs/{job_id}", headers={"Authorization": f"Bearer {exp_tok.json()['token']}"}).status_code == 401

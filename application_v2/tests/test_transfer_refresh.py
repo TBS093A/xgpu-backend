@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.jobs.models import Attempt
 from xgpu.storage.base import FakeStorage
@@ -117,7 +118,7 @@ def test_transfer_refresh_forbidden_for_foreign_node_expired_lease_or_terminal_a
     db = SessionLocal()
     try:
         attempt = db.get(Attempt, attempt_id)
-        attempt.lease_expires_at = datetime.utcnow() - timedelta(seconds=5)
+        attempt.lease_expires_at = utcnow() - timedelta(seconds=5)
         db.commit()
     finally:
         db.close()

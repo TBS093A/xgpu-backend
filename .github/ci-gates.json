@@ -1,0 +1,26 @@
+{
+  "gates": [
+    ["secrets", "Secret scan (gitleaks)"],
+    ["ci-policy", "CI trust & SHA-pin policy"],
+    ["shared-ci", "Shared CI scripts (xgpu-ci)"],
+    ["lint", "Lint"],
+    ["layers", "Layer contracts (import-linter)"],
+    ["unit-tests", "Tests (pytest on PostgreSQL)"],
+    ["coverage", "Coverage floor"],
+    ["plugin-manifests", "Released plugin manifests vs Core"],
+    ["tests", "Smoke test (container startup)"],
+    ["ui-e2e", "UI tests (Playwright)"],
+    ["semgrep", "SAST (Semgrep)"],
+    ["iac", "IaC scan (Trivy config)"],
+    ["sca-fs", "SCA dependencies (Trivy fs)"],
+    ["sca-image", "Image scan (Trivy image)"],
+    ["api-contract", "API calls vs backend openapi.json"]
+  ],
+  "delivery": [
+    ["promote", "Promote develop -> master"],
+    ["push", "Push image"],
+    ["tag", "Release tag"],
+    ["deploy", "Deploy (helm-charts bump, ArgoCD)"]
+  ],
+  "optional": ["api-contract", "ci-policy", "coverage", "iac", "layers", "lint", "plugin-manifests", "shared-ci", "ui-e2e", "unit-tests"]
+}
