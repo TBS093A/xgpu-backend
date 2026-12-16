@@ -18,6 +18,7 @@ max-complexity = 10
 
 [lint.per-file-ignores]
 # Merged migrations never change (CLAUDE.md, rule 5), and a scenario test reads top to bottom as
-# one story: the size and complexity limits apply to application code.
-"migrations/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
-"tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
+# one story: the size and complexity limits apply to application code. The patterns start with **/
+# because CI runs ruff from the repository root with --config, and ruff resolves them from there.
+"**/migrations/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
+"**/tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
