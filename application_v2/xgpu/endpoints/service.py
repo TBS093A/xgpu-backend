@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.config import get_settings
 from xgpu.endpoints.models import (
     REQUEST_OPEN,
@@ -53,7 +54,7 @@ def create_endpoint(
     workload = get_workload(SERVER_WORKLOAD)
     checked = workload.validate(db, user, {**params, "endpoint_id": None, "revision_id": None})
     clean_params = checked.model_dump(mode="json", exclude={"endpoint_id", "revision_id"})
-    now = datetime.utcnow()
+    now = utcnow()
     endpoint = InferenceEndpoint(
         user_id=user.id,
         project_id=project_id,
@@ -104,7 +105,7 @@ def create_revision(
         runtime_id=runtime_id,
         traffic_weight=0,
         state=RevisionState.WARMING_UP.value,
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
     )
     db.add(rev)
     db.flush()

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from xgpu.audit.context import get_request_id
 from xgpu.audit.service import record_audit
 from xgpu.auth.principal import Principal
+from xgpu.clock import utcnow
 from xgpu.events.outbox import emit
 from xgpu.plugins.contract import OperationDeclaration, OperationMode, PluginManifest
 from xgpu.plugins.delegation import bound_scopes, issue_delegation_token
@@ -94,7 +95,7 @@ def submit_operation(
 
     Returns ``(operation, created)`` where ``created=False`` indicates an idempotent replay.
     """
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     row, op = resolve_enabled_operation(db, operation_name)
 
     effective_project_id = project_id if project_id is not None else principal.project_id
@@ -284,7 +285,7 @@ def update_operation_callback(
     now: datetime | None = None,
 ) -> PluginOperation:
     """Apply progress or terminal update from the owning plugin; terminal states are immutable (PLG04)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     op = db.get(PluginOperation, operation_id)
     if op is None or op.plugin_id != plugin_id:
         raise HTTPException(status_code=404, detail="Plugin operation not found")
@@ -330,7 +331,7 @@ def cancel_operation(
     now: datetime | None = None,
 ) -> PluginOperation:
     """Cancel an in-flight operation with explicit per-executor cancel semantics (PLG04)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     op = db.get(PluginOperation, operation_id)
     if op is None:
         raise HTTPException(status_code=404, detail="Plugin operation not found")
@@ -378,7 +379,7 @@ def invoke_plugin_capability(
       ``capability_name`` in its ``requires`` (ADR A04: dependency alone NEVER grants scopes!).
     - Always requires the initiating ``principal`` to hold EVERY scope listed on the capability.
     """
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     target = get_installation_or_404(db, target_plugin_id)
     if target.state != PluginState.ENABLED:
         raise HTTPException(status_code=409, detail=f"Target plugin {target_plugin_id!r} is {target.state.value}")

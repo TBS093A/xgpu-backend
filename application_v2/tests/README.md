@@ -5,7 +5,7 @@ advisory locks). The schema is created through the Alembic migrations, and every
 empty tables. The event bus is in-memory and storage is fake, so no MinIO is needed. Redis is
 needed only for `test_redis_bus.py`, which is skipped without `TEST_REDIS_URL`.
 
-The pinned dependencies (pydantic 2.2.1) need Python 3.11.
+CI and the image run Python 3.12; the pinned dependencies also install on 3.11.
 
 ```bash
 docker run -d --name xgpu-test-pg -p 127.0.0.1:55432:5432 \
@@ -13,7 +13,7 @@ docker run -d --name xgpu-test-pg -p 127.0.0.1:55432:5432 \
 
 cd application_v2
 TEST_DATABASE_URL=postgresql://xgpu:xgpu@127.0.0.1:55432/xgpu_test tox -e test
-# or, inside a py3.11 virtualenv with requirements-dev.txt installed:
+# or, inside a py3.12 virtualenv with requirements-dev.txt installed:
 TEST_DATABASE_URL=postgresql://xgpu:xgpu@127.0.0.1:55432/xgpu_test pytest tests
 ```
 

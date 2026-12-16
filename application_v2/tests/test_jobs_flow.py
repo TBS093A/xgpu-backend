@@ -1,10 +1,11 @@
 """End-to-end flows through the HTTP API: submit -> schedule -> agent heartbeat/events -> result."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from pydantic import BaseModel
 
+from xgpu.clock import utcnow
 from xgpu.workloads.base import Assignment, GroupSpec, Requirements, TaskSpec, Workload, register, unregister
 
 
@@ -77,20 +78,20 @@ def test_lost_lease_is_retried_then_fails_the_job(api):
     node = api.server(alice)
     job = api.render_job(alice, model["id"], frame_start=1, frame_end=1)
 
-    now = datetime.utcnow()
+    now = utcnow()
     for attempt_no in range(1, 4):
         api.schedule(now)
         assignment = api.heartbeat(node)["assignments"]
         assert len(assignment) == 1, f"attempt {attempt_no} not assigned"
         api.event(node, assignment[0]["attempt_id"], status="RUNNING")
         # the node goes silent: jump past the lease, then let it come back for the next attempt
-        now = datetime.utcnow() + timedelta(seconds=120)
+        now = utcnow() + timedelta(seconds=120)
         report = api.schedule(now)
         assert report.lost == 1
         if attempt_no < 3:
             # stale attempt is told to stop when the node reports it
             assert api.heartbeat(node, running=[assignment[0]["attempt_id"]])["cancel"] == [assignment[0]["attempt_id"]]
-            now = datetime.utcnow()
+            now = utcnow()
 
     final = api.job(alice, job["id"])
     assert final["status"] == "FAILED"
@@ -157,7 +158,7 @@ def test_node_without_capability_or_heartbeat_gets_nothing(api):
     assert api.schedule().assigned == 0
 
     node = api.server(alice, name="renderer")
-    later = datetime.utcnow() + timedelta(seconds=300)  # every node is silent by then
+    later = utcnow() + timedelta(seconds=300)  # every node is silent by then
     report = api.schedule(later)
     assert report.assigned == 0 and report.offline == 2
     assert api.heartbeat(other)["assignments"] == []

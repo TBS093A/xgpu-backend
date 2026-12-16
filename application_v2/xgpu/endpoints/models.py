@@ -1,6 +1,5 @@
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
     JSON,
@@ -15,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -50,7 +50,7 @@ class InferenceEndpoint(Base):
     max_replicas = Column(Integer, nullable=False, default=1)
     target_backlog = Column(Integer, nullable=False, default=8)
     idle_seconds = Column(Integer, nullable=False, default=600)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     last_request_at = Column(DateTime, nullable=True)
 
     replicas = relationship("Job", back_populates="endpoint")
@@ -85,7 +85,7 @@ class EndpointRevision(Base):
     runtime_id = Column(String(64), nullable=False, default="simple-transformers")
     traffic_weight = Column(Integer, nullable=False, default=0)
     state = Column(String(32), nullable=False, default="WARMING_UP")
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     activated_at = Column(DateTime, nullable=True)
 
     endpoint = relationship("InferenceEndpoint", back_populates="revisions")
@@ -120,7 +120,7 @@ class EndpointRequest(Base):
         nullable=True,
         index=True,
     )
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     claimed_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
 

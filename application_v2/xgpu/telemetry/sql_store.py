@@ -8,6 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.telemetry.gpu_health import DeviceHealthSample, HardwareAlert
 from xgpu.telemetry.models import (
@@ -22,7 +23,7 @@ from xgpu.telemetry.ports import InMemoryTelemetryStore, LogRecord, TraceSpan
 
 def _naive_utc(dt: datetime | None) -> datetime:
     if dt is None:
-        return datetime.utcnow()
+        return utcnow()
     if dt.tzinfo is not None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt

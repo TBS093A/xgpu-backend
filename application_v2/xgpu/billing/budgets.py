@@ -32,6 +32,7 @@ from xgpu.billing.models import (
     ProjectBudget,
     RateCard,
 )
+from xgpu.clock import utcnow
 from xgpu.events.outbox import emit, job_topic
 from xgpu.jobs.domain import AttemptStatus
 from xgpu.jobs.models import Attempt, Job, Task
@@ -129,7 +130,7 @@ def upsert_project_budget(
     actor: tuple[str, str] = ("user", "0"),
     now: datetime | None = None,
 ) -> ProjectBudget:
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     if soft_limit <= 0:
         raise HTTPException(status_code=422, detail="soft_limit must be positive")
     if hard_limit is not None and hard_limit < soft_limit:
@@ -252,7 +253,7 @@ def evaluate_project_budget(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Evaluate spend against soft/hard thresholds, emit deduplicated alerts, and apply exceeded_policy (B02)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     budget = db.query(ProjectBudget).filter(ProjectBudget.project_id == project_id).first()
     if budget is None:
         raise HTTPException(status_code=404, detail="Project budget not configured")

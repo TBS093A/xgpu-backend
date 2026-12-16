@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from xgpu.authz.policy import usable_server_ids_via_groups
 from xgpu.billing import service as billing
+from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.models import ComputePool, Server, ServerStatus
 from xgpu.compute.pools import allowed_pool_ids_for_users
@@ -589,7 +590,7 @@ def aggregate_active_jobs(db: Session, storage: Storage, now: datetime) -> list[
 def reconcile(db: Session, storage: Storage, now: datetime | None = None, *, telemetry_store=None) -> ReconcileReport:
     """One scheduler pass inside the caller's transaction."""
     settings = get_settings()
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     report = ReconcileReport()
     if not _try_lock(db):
         return report

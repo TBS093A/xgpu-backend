@@ -1,13 +1,14 @@
 """Credits: usage metered into a ledger, earnings for node owners, placement gated by balance."""
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 
 from xgpu import config
 from xgpu.billing.pricing import Rates, charge, earning
+from xgpu.clock import utcnow
 
 RATES = Rates(gpu_hour=Decimal("1.0"), cpu_hour=Decimal("0.1"), provider_share=Decimal("0.8"))
 
@@ -58,7 +59,7 @@ def test_time_on_another_users_node_is_paid_and_earned(api):
     (assignment,) = api.heartbeat(node)["assignments"]
     api.event(node, assignment["attempt_id"], status="RUNNING")
 
-    later = datetime.utcnow() + timedelta(hours=2)
+    later = utcnow() + timedelta(hours=2)
     api.schedule(later)  # still running: two hours billed so far
     assert Decimal(credits(api, alice)["balance"]) == pytest.approx(Decimal("-2.0"), abs=Decimal("0.01"))
     assert Decimal(credits(api, bob)["balance"]) == pytest.approx(Decimal("1.6"), abs=Decimal("0.01"))
@@ -75,7 +76,7 @@ def test_time_on_ones_own_node_is_free(api):
     api.schedule()
     (assignment,) = api.heartbeat(node)["assignments"]
     api.event(node, assignment["attempt_id"], status="RUNNING")
-    api.schedule(datetime.utcnow() + timedelta(hours=5))
+    api.schedule(utcnow() + timedelta(hours=5))
     assert entries(api, alice) == [] and Decimal(credits(api, alice)["balance"]) == 0
 
 

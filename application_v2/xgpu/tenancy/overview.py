@@ -17,6 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from xgpu.billing.models import AllocationUsage, ProjectBudget
+from xgpu.clock import utcnow
 from xgpu.compute.models import Server, ServerStatus
 from xgpu.groups.models import Group, GroupMember
 from xgpu.identity.models import User
@@ -58,7 +59,7 @@ def visible_organizations(db: Session, user: User) -> list[Organization]:
 
 
 def organization_overview(db: Session, user: User, org: Organization, *, now: datetime | None = None) -> dict[str, Any]:
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     full = can_manage_organization(user, org)
 
     projects_q = db.query(Project).filter(Project.organization_id == org.id)

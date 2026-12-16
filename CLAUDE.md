@@ -37,7 +37,8 @@ These are the rules every change must respect. `.claude/agents/reviewer.md` chec
 
 ## Commands
 
-Run these from `application_v2/`. The pinned dependencies need **Python 3.11** (pydantic 2.2.1).
+Run these from `application_v2/`. CI and the image run **Python 3.12**; the pinned dependencies also
+install on 3.11.
 
 ```bash
 # throwaway PostgreSQL for the suite (it drops and recreates the public schema)

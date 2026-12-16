@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from xgpu.billing import service as billing
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.events.outbox import OutboxEvent, archive_published_outbox
 from xgpu.scheduling import reconciler
@@ -20,7 +21,7 @@ def test_leader_failover_no_double_assign_or_double_bill_and_outbox_archival(api
     api.render_job(worker, scene["id"])
 
     # Simulate Leader A starting placement & metering inside a transaction, then crashing (rollback!)
-    t0 = datetime.utcnow()
+    t0 = utcnow()
     storage = FakeStorage()
     db_leader_a = SessionLocal()
     try:

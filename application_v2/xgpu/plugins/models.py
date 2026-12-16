@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
     JSON,
@@ -20,6 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -90,8 +90,8 @@ class PluginInstallation(Base):
     last_health_check_at = Column(DateTime, nullable=True)
     last_error = Column(Text, nullable=True)
     catalog_revision = Column(Integer, nullable=False, default=1, server_default="1")
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
 class PluginOperation(Base):
@@ -132,8 +132,8 @@ class PluginOperation(Base):
     logs_url = Column(String(512), nullable=True)
     artifacts = Column(JSON, nullable=False, default=list)
 
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow, index=True)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
     finished_at = Column(DateTime, nullable=True)
 
     __table_args__ = (

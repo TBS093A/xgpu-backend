@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from xgpu.audit.service import record_audit
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
+from xgpu.clock import utcnow
 from xgpu.compute.drain import active_attempt_count, drain_active_attempts
 from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType, WorkerType
@@ -178,7 +179,7 @@ def import_external_host(
     db: Session = Depends(get_db),
 ):
     """Idempotently import or refresh a VM / bare-metal host owned by an external infra plugin (INF01)."""
-    now = datetime.utcnow()
+    now = utcnow()
     observed_at = _naive_utc(data.observed_at) if data.observed_at else now
     require_import_provenance(db, principal, data.external_plugin_id)
     target_project_id = data.project_id if data.project_id is not None else principal.project_id
@@ -376,7 +377,7 @@ def retire_external_host(
     MAINTENANCE, OFFLINE, and its agent token is revoked. The row stays as history; deleting it is
     an operator decision in Core.
     """
-    now = datetime.utcnow()
+    now = utcnow()
     require_import_provenance(db, principal, data.external_plugin_id)
     server = (
         db.query(Server)

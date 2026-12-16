@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from xgpu.clock import utcnow
 from xgpu.config import get_settings
 import pytest
 from xgpu.jobs.retry_policy import (
@@ -42,7 +43,7 @@ def test_user_error_backoff_and_oom_vram_escalation(api, client, monkeypatch):
     get_settings.cache_clear()
     try:
         j_nccl = api.render_job(alice, model["id"], frame_start=1, frame_end=1, frames_per_task=1)
-        now = datetime.utcnow()
+        now = utcnow()
         api.schedule(now)
         srv_used = None
         a_nccl = None
@@ -55,9 +56,9 @@ def test_user_error_backoff_and_oom_vram_escalation(api, client, monkeypatch):
         assert a_nccl is not None
         api.event(srv_used, a_nccl["attempt_id"], status="FAILED", error="NCCL timeout in allreduce")
         # Immediately after failure, scheduler MUST NOT assign because retry_after_at is ~10s in the future
-        assert api.schedule(datetime.utcnow() + timedelta(seconds=1)).assigned == 0
+        assert api.schedule(utcnow() + timedelta(seconds=1)).assigned == 0
         # After backoff window elapses (still inside 30s heartbeat timeout), scheduler assigns retry!
-        assert api.schedule(datetime.utcnow() + timedelta(seconds=15)).assigned == 1
+        assert api.schedule(utcnow() + timedelta(seconds=15)).assigned == 1
         # Clean up j_nccl so both GPUs are free for test C
         assert client.post(f"/jobs/{j_nccl['id']}/cancel", headers=alice).status_code == 200
     finally:

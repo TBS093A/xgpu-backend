@@ -1,5 +1,4 @@
 import uuid
-from datetime import datetime
 
 from decimal import Decimal
 
@@ -20,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 from xgpu.jobs.domain import AttemptStatus, JobStatus, TaskStatus, Verification
 
@@ -42,8 +42,8 @@ class Job(Base):
     cancel_requested = Column(Boolean, nullable=False, default=False)
     error = Column(Text, nullable=True)
     result = Column(JSON, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     # Client-chosen key (Idempotency-Key header): resubmitting with the same key returns this job.
@@ -139,7 +139,7 @@ class Attempt(Base):
     server_id = Column(Integer, ForeignKey("servers.id", ondelete="SET NULL"), nullable=True, index=True)
     status = Column(Enum(AttemptStatus, name="attempt_status"), nullable=False, default=AttemptStatus.ASSIGNED)
     lease_expires_at = Column(DateTime, nullable=False)
-    assigned_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    assigned_at = Column(DateTime, nullable=False, default=utcnow)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     progress = Column(Float, nullable=False, default=0.0)
@@ -182,7 +182,7 @@ class DeviceLease(Base):
     device_name = Column(String(255), nullable=True)
     memory_mb = Column(Integer, nullable=True)
     active = Column(Boolean, nullable=False, default=True)
-    leased_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    leased_at = Column(DateTime, nullable=False, default=utcnow)
     released_at = Column(DateTime, nullable=True)
 
     attempt = relationship("Attempt", back_populates="device_leases")

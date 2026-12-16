@@ -18,7 +18,7 @@ if not TEST_DATABASE_URL:
 os.environ.update(
     {
         "DATABASE_URL": TEST_DATABASE_URL,
-        "SECRET_KEY": "test-secret",
+        "SECRET_KEY": "test-secret-at-least-32-bytes-long",  # PyJWT warns below 32 bytes for HS256
         "XGPU_AUTO_MIGRATE": "false",
         "XGPU_BACKGROUND_LOOPS": "false",
         "XGPU_EVENT_BUS": "memory",

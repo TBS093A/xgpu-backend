@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -34,8 +34,8 @@ class SecretRef(Base):
     description = Column(String(500), nullable=True)
     current_version = Column(Integer, nullable=False, default=1)
     created_by_actor = Column(String(128), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
     revoked_at = Column(DateTime, nullable=True, index=True)
 
     versions = relationship(
@@ -58,7 +58,7 @@ class SecretVersion(Base):
     ciphertext = Column(Text, nullable=False)
     key_id = Column(String(64), nullable=False, default="local-v1")
     created_by_actor = Column(String(128), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     revoked_at = Column(DateTime, nullable=True)
 
     secret_ref = relationship("SecretRef", back_populates="versions")

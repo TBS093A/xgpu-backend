@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from decimal import Decimal
 
 from xgpu.auth.principal import Principal, PrincipalKind
 from xgpu.billing.models import AllocationUsage
+from xgpu.clock import utcnow
 from xgpu.db import unit_of_work
 from xgpu.jobs.domain import AttemptStatus
 from xgpu.jobs.models import Attempt, Job
@@ -90,7 +90,7 @@ def test_b02_cost_estimate_soft_alert_dedup_and_hard_limit_checkpoint_stop(api, 
         attempt_id = att.id
         user_id = j.user_id
         # Record 12.0 credits spend -> crosses 50% and 100% of SOFT limit (10.0), still below HARD (20.0)
-        now = datetime.utcnow()
+        now = utcnow()
         db.add(
             AllocationUsage(
                 attempt_id=attempt_id,

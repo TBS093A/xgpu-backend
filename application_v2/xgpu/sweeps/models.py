@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime
 
 from sqlalchemy import JSON, Column, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 from xgpu.jobs.domain import JobStatus
 
@@ -35,7 +35,7 @@ class Sweep(Base):
     priority = Column(Integer, nullable=False, default=0)
     error = Column(Text, nullable=True)
     result = Column(JSON, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     finished_at = Column(DateTime, nullable=True)
     idempotency_key = Column(String(128), nullable=True)
 

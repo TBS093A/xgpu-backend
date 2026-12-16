@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import threading
-from datetime import datetime
 from decimal import Decimal
 from xgpu.billing.models import AllocationUsage, ProjectBudget
+from xgpu.clock import utcnow
 from xgpu.db import unit_of_work
 from xgpu.jobs.domain import AttemptStatus
 from xgpu.jobs.models import Attempt, Job
@@ -140,7 +140,7 @@ def test_scheduler_enforces_hard_budget_checkpoint_and_stop(api, client):
     # Metered spend crosses hard limit (10.50 > 10.00)
     with unit_of_work() as db:
         job = db.get(Job, job_id)
-        now = datetime.utcnow()
+        now = utcnow()
         db.add(
             AllocationUsage(
                 attempt_id=attempt_id,

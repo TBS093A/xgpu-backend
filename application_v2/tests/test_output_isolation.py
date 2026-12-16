@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
+from xgpu.clock import utcnow
 from xgpu.jobs.domain import AttemptStatus
 from xgpu.workloads.outputs import attempt_output_prefix
 
@@ -13,7 +14,7 @@ def test_late_upload_from_lost_attempt_does_not_overwrite_published_outputs(api)
     scene = api.blend_model(owner, name="retry-scene")
     job = api.render_job(owner, scene["id"], frame_start=1, frame_end=1)
 
-    t0 = datetime.utcnow()
+    t0 = utcnow()
     api.schedule(now=t0)
     hb1 = api.heartbeat(srv)
     assert len(hb1["assignments"]) == 1
@@ -28,7 +29,7 @@ def test_late_upload_from_lost_attempt_does_not_overwrite_published_outputs(api)
 
     # Attempt 2 picks up the task with a DISTINCT isolated prefix
     api.heartbeat(srv)
-    api.schedule(now=datetime.utcnow())
+    api.schedule(now=utcnow())
     hb2 = api.heartbeat(srv)
     assert len(hb2["assignments"]) == 1
     a2 = hb2["assignments"][0]
