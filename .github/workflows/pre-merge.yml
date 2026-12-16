@@ -325,12 +325,17 @@ jobs:
             -e XGPU_SUPER_ADMIN_USERNAME=admin -e XGPU_SUPER_ADMIN_PASSWORD=admin \
             -e XGPU_SUPER_ADMIN_EMAIL=admin@example.com \
             "xgpu-backend:$SHA"
+          # Ready = the startup hooks logged "Application startup complete" AND /openapi.json
+          # answers 200, both within the same 30 x 2 s budget. The logs are read into a
+          # variable first: `docker logs | grep -q` under pipefail fails whenever grep exits
+          # on its match before docker has written the rest (SIGPIPE, status 141).
           rc=1
           for _ in $(seq 1 30); do
-            if curl -fsS -o /dev/null http://localhost:9090/openapi.json; then rc=0; break; fi
+            logs=$(docker logs backend 2>&1)
+            if grep -q "Application startup complete" <<< "$logs" \
+               && curl -fsS -o /dev/null http://localhost:9090/openapi.json; then rc=0; break; fi
             sleep 2
           done
-          if [ "$rc" -eq 0 ] && ! docker logs backend 2>&1 | grep -q "Application startup complete"; then rc=1; fi
           if [ "$rc" -eq 0 ] && ! curl -fsS -o /dev/null http://localhost:9090/metrics; then rc=1; fi
           docker logs backend
           docker rm -f backend > /dev/null
