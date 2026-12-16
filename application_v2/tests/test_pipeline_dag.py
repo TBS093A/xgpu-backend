@@ -1,13 +1,26 @@
-"""Integration tests for Review #6: live DAG pipelines (fan-out/fan-in + restart recovery) & adaptive HPO (TPE + ASHA)."""
+"""DAG pipelines: fan-out/fan-in of real jobs, restart recovery, step cache and triggers."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-
-from xgpu.db import SessionLocal, unit_of_work
-from xgpu.jobs.models import Job
+from datetime import datetime
+from xgpu.db import SessionLocal
 from xgpu.pipelines.models import Pipeline
-from xgpu.sweeps.models import Sweep
+from datetime import UTC
+from typing import Any
+import pytest
+from xgpu.pipelines.dag import (
+    ComponentVersion,
+    ConcurrencyPolicy,
+    CronScheduleSpec,
+    DagCycleError,
+    DagPipelineRunner,
+    DagStepSpec,
+    EventTriggerSpec,
+    ScheduleTriggerManager,
+    StepErrorPolicy,
+    StepResultCache,
+    StepState,
+)
 
 
 def _finish_all(api, node, status="SUCCEEDED") -> list[dict]:
@@ -20,14 +33,7 @@ def _finish_all(api, node, status="SUCCEEDED") -> list[dict]:
     return finished
 
 
-def _set_duration(job_id: str, seconds: float) -> None:
-    with unit_of_work() as db:
-        job = db.get(Job, job_id)
-        job.started_at = datetime(2026, 6, 1, 12, 0, 0)
-        job.finished_at = job.started_at + timedelta(seconds=seconds)
-
-
-def test_review_6_dag_pipeline_launches_real_jobs_and_resumes_after_restart(api) -> None:
+def test_dag_pipeline_launches_real_jobs_and_resumes_after_restart(api) -> None:
     alice = api.user("dag_owner")
     node = api.server(alice, capabilities=("blender-render", "video-encode"), tasks_limit=4)
     scene_a = api.blend_model(alice, name="scene-a")
@@ -143,107 +149,88 @@ def test_review_6_dag_pipeline_launches_real_jobs_and_resumes_after_restart(api)
         assert final["result"]["steps"][sid]["job_id"] is not None
 
 
-def test_review_6_adaptive_hpo_runs_workers_adapts_params_and_prunes_with_asha(api) -> None:
-    alice = api.user("hpo_owner")
-    node = api.server(alice, capabilities=("blender-render",), tasks_limit=10)
-    scene = api.blend_model(alice, name="hpo-scene")
+def test_dag_step_cache_and_cron_event_triggers() -> None:
+    prep_c = ComponentVersion("prep", "1.0", "sha256:aaa")
+    train_c = ComponentVersion("train", "1.0", "sha256:bbb")
+    eval_c = ComponentVersion("eval", "1.0", "sha256:ccc")
+    notify_c = ComponentVersion("notify", "1.0", "sha256:ddd")
 
-    resp = api.client.post(
-        "/sweeps",
-        headers=alice,
-        json={
-            "name": "adaptive-tpe-hpo",
-            "workload_type": "blender-render",
-            "params": {"model_id": scene["id"], "frame_start": 1, "frame_end": 1},
-            "search_space": [
-                {"name": "samples", "kind": "int", "low": 8, "high": 64},
-                {"name": "resolution_x", "kind": "categorical", "choices": [320, 640, 1280]},
-            ],
-            "strategy": "tpe",
-            "max_trials": 5,
-            "max_parallel": 2,
-            "n_startup_trials": 2,
-            "seed": 7,
-            "pruner": {"min_step": 1, "reduction_factor": 2, "min_trials_at_rung": 2},
-            "objective": {"metric": "duration_seconds", "goal": "min"},
-        },
+    steps = [
+        DagStepSpec("prep", prep_c, params={"dataset": "v1"}),
+        DagStepSpec("train_a", train_c, depends_on=("prep",), params={"lr": 1e-4}),
+        DagStepSpec("train_b", train_c, depends_on=("prep",), params={"lr": 3e-4}),
+        DagStepSpec("merge_eval", eval_c, depends_on=("train_a", "train_b")),
+        DagStepSpec(
+            "notify",
+            notify_c,
+            depends_on=("merge_eval",),
+            cache_opt_out=True,  # side-effect step opts out of cache (P02)
+            error_policy=StepErrorPolicy.CONTINUE_ON_ERROR,
+        ),
+    ]
+    cache = StepResultCache()
+    executed: list[str] = []
+
+    def exec_fn(spec: DagStepSpec, upstream: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        executed.append(spec.step_id)
+        return {"step": spec.step_id, "upstream_keys": sorted(upstream.keys())}
+
+    r1 = DagPipelineRunner(steps, cache=cache).run_all(exec_fn)
+    assert r1["status"] == "SUCCEEDED"
+    # Wave 1: prep, Wave 2: train_a + train_b (parallel fan-out!), Wave 3: merge_eval (fan-in!), Wave 4: notify
+    assert set(r1["waves"][1]) == {"train_a", "train_b"}
+    assert r1["waves"][2] == ["merge_eval"]
+    assert len(executed) == 5
+
+    # Second identical run reuses cache for prep/train_a/train_b/merge_eval, re-runs only cache_opt_out notify!
+    executed.clear()
+    r2 = DagPipelineRunner(steps, cache=cache).run_all(exec_fn)
+    assert r2["states"]["prep"] == StepState.CACHED.value
+    assert r2["states"]["merge_eval"] == StepState.CACHED.value
+    assert executed == ["notify"]
+
+    # Cycle detection rejects invalid DAGs
+    with pytest.raises(DagCycleError):
+        DagPipelineRunner(
+            [
+                DagStepSpec("a", prep_c, depends_on=("b",)),
+                DagStepSpec("b", prep_c, depends_on=("a",)),
+            ]
+        )
+
+    # P03: Cron dedup across restart + FORBID concurrency + event triggers
+    tm = ScheduleTriggerManager()
+    tm.register_schedule(
+        CronScheduleSpec(
+            schedule_id="nightly-retrain",
+            pipeline_id="pipe-1",
+            project_id=1,
+            cron_expression="0 9 * * *",
+            timezone="Europe/Warsaw",
+            concurrency_policy=ConcurrencyPolicy.FORBID,
+        )
     )
-    assert resp.status_code == 201, resp.text
-    created = resp.json()
-    assert created["search_config"]["strategy"] == "tpe"
-    # Up to max_parallel=2 startup trials launched as REAL worker Jobs
-    assert len(created["trials"]) == 2
-    assert all(t["job"] is not None for t in created["trials"])
-
-    # Run startup trials 0 and 1 on worker and give trial 0 a much better metric (5s vs 95s)
-    ran1 = _finish_all(api, node)
-    assert len(ran1) == 2
-    _set_duration(created["trials"][0]["job"]["id"], 5.0)
-    _set_duration(created["trials"][1]["job"]["id"], 95.0)
-    best_startup_res = created["trials"][0]["overrides"]["resolution_x"]
-
-    # Reconciler reads worker metrics, persists TPE state to DB, and proposes guided trials 2 & 3!
-    api.schedule()
-    mid = api.client.get(f"/sweeps/{created['id']}", headers=alice).json()
-    assert len(mid["trials"]) == 4
-    assert mid["trials"][2]["job"] is not None and mid["trials"][3]["job"] is not None
-    # TPE top-quantile guided sampling selects the winning categorical value from trial 0!
-    assert mid["trials"][2]["overrides"]["resolution_x"] == best_startup_res
-    assert mid["trials"][3]["overrides"]["resolution_x"] == best_startup_res
-
-    # Verify snapshot is persisted in PostgreSQL (restart-safe)
-    with SessionLocal() as db:
-        row = db.get(Sweep, created["id"])
-        assert row is not None and row.hpo_state is not None
-        assert len(row.hpo_state["trials"]) == 4
-
-    # Start trials 2 & 3 on worker, then report intermediate metrics -> ASHA prunes the worse one!
-    api.schedule()
-    active_asgns = api.heartbeat(node)["assignments"]
-    assert len(active_asgns) == 2
-    for a in active_asgns:
-        api.event(node, a["attempt_id"], status="RUNNING")
-
-    # Trial 2 reports low intermediate loss (4.0) -> stays RUNNING; Trial 3 reports bad loss (80.0) -> PRUNED!
-    m2 = api.client.post(
-        f"/sweeps/{created['id']}/trials/2/metrics",
-        headers=alice,
-        json={"step": 1, "value": 4.0},
+    tm.register_event_trigger(
+        EventTriggerSpec(
+            trigger_id="on-dataset",
+            pipeline_id="pipe-1",
+            project_id=1,
+            event_type="dataset.published",
+            source_filter={"dataset_name": "sales"},
+        )
     )
-    assert m2.status_code == 200 and m2.json()["pruned"] is False
-    m3 = api.client.post(
-        f"/sweeps/{created['id']}/trials/3/metrics",
-        headers=alice,
-        json={"step": 1, "value": 80.0},
-    )
-    assert m3.status_code == 200 and m3.json()["pruned"] is True and m3.json()["state"] == "PRUNED"
+    # 08:00 UTC in December == 09:00 Europe/Warsaw -> fires once
+    tick_utc = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
+    fired1 = tm.evaluate_cron_tick(tick_utc)
+    assert len(fired1) == 1
+    # Restart & replay same minute slot -> NEVER duplicates!
+    slots_snapshot = tm.snapshot_fired_slots()
+    tm_restarted = ScheduleTriggerManager()
+    tm_restarted.register_schedule(tm._schedules["nightly-retrain"])
+    tm_restarted.restore_fired_slots(slots_snapshot)
+    assert tm_restarted.evaluate_cron_tick(tick_utc) == []
 
-    # Trial 3's job was cancelled and is recorded as PRUNED (NOT FAILED!)
-    pruned_job = api.job(alice, mid["trials"][3]["job"]["id"])
-    assert pruned_job["status"] == "CANCELLED"
-
-    # Complete Trial 2 on worker -> reconciler launches final Trial 4 (max_trials=5)
-    t2_job_id = mid["trials"][2]["job"]["id"]
-    a_t2 = next(a for a in active_asgns if a["job_id"] == t2_job_id)
-    api.event(node, a_t2["attempt_id"], status="SUCCEEDED")
-    _set_duration(t2_job_id, 3.5)
-
-    api.schedule()
-    before_last = api.client.get(f"/sweeps/{created['id']}", headers=alice).json()
-    assert len(before_last["trials"]) == 5
-
-    # Run Trial 4 to completion
-    _finish_all(api, node)
-    _set_duration(before_last["trials"][4]["job"]["id"], 4.2)
-    api.schedule()
-
-    final = api.client.get(f"/sweeps/{created['id']}", headers=alice).json()
-    assert final["status"] == "SUCCEEDED"
-    assert final["result"]["pruned"] == 1
-    assert final["result"]["failed"] == 0
-    assert final["result"]["succeeded"] == 4
-    assert final["result"]["best"]["trial"] == 2
-    assert final["result"]["best"]["metric"] == 3.5
-    assert final["result"]["stop_reason"] == "max_trials_reached"
-    statuses = [row["status"] for row in final["result"]["trials"]]
-    assert statuses[3] == "PRUNED"
+    # Event trigger fires only for matching filter and deduplicates by event_id
+    ev1 = tm.dispatch_event(event_id="evt-1", event_type="dataset.published", payload={"dataset_name": "sales"})
+    ev2 = tm.dispatch_event(event_id="evt-1", event_type="dataset.published", payload={"dataset_name": "sales"})
+    assert len(ev1) == 1 and len(ev2) == 0

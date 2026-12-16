@@ -24,7 +24,7 @@ def _create_project(client, headers: dict, org_name: str, proj_name: str) -> int
     return proj["id"]
 
 
-def test_z01_declarative_job_runs_on_docker_and_k8s_without_gpu_double_scheduling():
+def test_declarative_job_runs_on_docker_and_k8s_without_gpu_double_scheduling():
     """Z01: Same job contract runs on Docker and K8s pools; connector restart is idempotent; GPU authority never overlaps."""
     docker_adapter = DockerAgentExecutionAdapter(default_node="docker-gpu-1")
     k8s_adapter = KubernetesConnectorExecutionAdapter(cluster_uid="cls-lab-1", namespace="ml-jobs")
@@ -80,7 +80,7 @@ def test_z01_declarative_job_runs_on_docker_and_k8s_without_gpu_double_schedulin
     assert len(k8s_adapter.fetch_logs("dk-k8s-1")) >= 2
 
 
-def test_obs03_k8s_event_leader_dedup_and_correlated_error_timeline(api, client):
+def test_k8s_event_leader_dedup_and_correlated_error_timeline(api, client):
     """OBS03: Collector restart never duplicates K8s events; timeline separates streams and links host, pod, logs & trace."""
     alice = api.user("obs03_alice")
     proj_id = _create_project(client, alice, "Obs3Org", "Obs3Proj")

@@ -62,8 +62,8 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
 - Fixtures are in `tests/conftest.py`: `client` (FastAPI TestClient), `api` (helpers to log in,
   register nodes and drive jobs), `bus` (in-memory event bus) and `storage` (fake storage).
 - Name a test file after the **behaviour** it covers (`test_preemption.py`), never after a review
-  round or ticket id. Older files such as `test_review_*`, `test_s1_f1_*` and `test_t1_t2_*` are
-  the exception, waiting to be renamed.
+  round or ticket id. A ROADMAP id may appear in a docstring, not in a file or test name. When a
+  file grows to cover unrelated behaviours, split it rather than naming it after a batch of work.
 - A bug fix starts with a failing test that reproduces it.
 
 ## Workflow

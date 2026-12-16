@@ -35,5 +35,5 @@
   - **Starvation Mitigation**: If the top 500 rows are blocked on unavailable GPU models or quota, tail jobs in a 10,000-job queue could starve unless unschedulable groups are skipped or fairshare aging / per-pool scheduling is applied.
   - **Recommended Scaling Progression**:
     1. Keep a single reconciler loop until `xgpu_scheduler_pass_duration_seconds` p95 exceeds `500ms` or `xgpu_pending_task_groups` sustains `> 2,000`.
-    2. Partition `assign_pending` scans by eligible pool / pending reason cooldown (`last_schedule_attempt_at`) so repeatedly unschedulable head-of-line jobs yield immediately to schedulable tail jobs (verified in `tests/test_s1_f1_p1_gates.py`).
+    2. Partition `assign_pending` scans by eligible pool / pending reason cooldown (`last_schedule_attempt_at`) so repeatedly unschedulable head-of-line jobs yield immediately to schedulable tail jobs (verified in `tests/test_ha_leader_failover.py`).
     3. Only extract a dedicated worker/reconciler deployment once p95 pass duration proves DB/CPU contention with API traffic.

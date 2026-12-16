@@ -10,7 +10,7 @@ from xgpu import config
 from xgpu.admission.images import ImageAdmissionDenied, ImageAdmissionMode, check_image_admission, image_digest
 from xgpu.admission.models import ScanRunStatus
 from xgpu.jobs.retry_policy import FailureReason, classify_failure
-from test_admission_gate_sec08 import DEP_DIGEST_1, SBOM_DIGEST_1, SHA_1, _create_project
+from test_admission_gate import DEP_DIGEST_1, SBOM_DIGEST_1, SHA_1, _create_project
 
 DIGEST = "sha256:" + "f" * 64
 PINNED = f"registry.internal/sim/python@{DIGEST}"
