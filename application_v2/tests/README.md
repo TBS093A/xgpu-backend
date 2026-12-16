@@ -20,6 +20,19 @@ TEST_DATABASE_URL=postgresql://xgpu:xgpu@127.0.0.1:55432/xgpu_test pytest tests
 CI runs the same suite in the `unit-tests` job of `.github/workflows/pre-merge.yml` (PostgreSQL 16
 and Redis as services, so the Redis bus tests run there too).
 
+## The HTTP contract (`openapi.json`)
+
+`application_v2/openapi.json` is the committed OpenAPI document of the app.
+`test_openapi_snapshot.py` fails when a route, parameter or schema changes and the file does not.
+Regenerate it and commit it with the change, so the PR diff shows the contract change:
+
+```bash
+XGPU_UPDATE_OPENAPI=1 pytest tests/test_openapi_snapshot.py
+```
+
+The frontend's CI checks its API calls against the file on `develop`. A removed or renamed
+endpoint therefore breaks the frontend's next PR unless the frontend changes with it.
+
 **Warning:** the tests drop and recreate the `public` schema of `TEST_DATABASE_URL`, so never
 point it at a database you care about.
 
