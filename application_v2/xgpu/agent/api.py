@@ -374,7 +374,7 @@ def resolve_attempt_secrets(
 
 
 @router.post("/attempts/{attempt_id}/events")
-def attempt_event(
+def attempt_event(  # noqa: C901, PLR0912
     attempt_id: int,
     event: AttemptEventSchema,
     request: Request,

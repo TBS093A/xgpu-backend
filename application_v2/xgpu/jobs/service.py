@@ -65,7 +65,7 @@ def find_submitted(db: Session, user: User, idempotency_key: str) -> Job | None:
     return db.query(Job).filter(Job.user_id == user.id, Job.idempotency_key == idempotency_key).first()
 
 
-def submit_job(
+def submit_job(  # noqa: C901, PLR0912, PLR0915
     db: Session,
     storage: Storage,
     user: User,
@@ -332,7 +332,7 @@ def _release_job_reservations(db: Session, job: Job, now: datetime) -> None:
     release_project_quota(db, job_id=job.id, gpu_hours_consumed=gpu_hours_used(attempts, now))
 
 
-def fail_attempt(
+def fail_attempt(  # noqa: C901
     db: Session,
     storage: Storage,
     attempt: Attempt,
@@ -575,7 +575,7 @@ def cancel_job(db: Session, job: Job, now: datetime) -> None:
     emit(db, job_topic(job.id), "job.cancelled", job_id=job.id)
 
 
-def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> None:
+def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> None:  # noqa: C901
     """Derive the job status from its work tasks. Check tasks (result verification) never decide
     it; a job waits until every checked task has its verdict."""
     if job.status in JOB_TERMINAL:

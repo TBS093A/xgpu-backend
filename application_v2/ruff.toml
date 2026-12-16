@@ -5,5 +5,19 @@ extend-exclude = [".venv", ".tox"]
 # Blocking checks in CI, raised one step at a time; every step lands with the code already clean.
 #   step 1: E9, F63, F7, F82 (syntax errors, invalid comparisons, misplaced statements, undefined names)
 #   step 2: all of Pyflakes (F: unused imports and variables, ...) and pycodestyle E4/E7
+#   step 3: size and complexity of functions: C901 (cyclomatic complexity > 10), PLR0911 (> 6
+#           returns), PLR0912 (> 12 branches), PLR0915 (> 50 statements). The functions over these
+#           limits when the step landed carry a `# noqa: <code>` on their `def` line: that is the
+#           baseline. A new function must stay under the limits. Remove a noqa when you split its
+#           function; do not add one to let a PR through.
 #   next:   I (import order, ~60 autofixable), then UP (~100), then a reviewed subset of B
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "C901", "PLR0911", "PLR0912", "PLR0915"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.per-file-ignores]
+# Merged migrations never change (CLAUDE.md, rule 5), and a scenario test reads top to bottom as
+# one story: the size and complexity limits apply to application code.
+"migrations/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
+"tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]

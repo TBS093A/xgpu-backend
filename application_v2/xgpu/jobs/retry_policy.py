@@ -65,7 +65,7 @@ class RetryDecision:
     explanation: str = ""
 
 
-def classify_failure(error: str | None, attempt_status: str = "FAILED") -> FailureReason:
+def classify_failure(error: str | None, attempt_status: str = "FAILED") -> FailureReason:  # noqa: PLR0911
     """Classify an attempt failure message & status into a typed ``FailureReason`` (T05)."""
     status_upper = (attempt_status or "").upper()
     if status_upper == "LOST":

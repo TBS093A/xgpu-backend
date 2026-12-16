@@ -174,7 +174,7 @@ class ExternalHostImportResponse(BaseModel):
 
 
 @router.post("/import-host", response_model=ExternalHostImportResponse)
-def import_external_host(
+def import_external_host(  # noqa: C901, PLR0912, PLR0915
     data: ExternalHostImportSchema,
     principal: Principal = Depends(require_principal("servers:write")),
     db: Session = Depends(get_db),

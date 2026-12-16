@@ -111,7 +111,7 @@ def check_group_permissions(db: Session, group_id: int, user_id: int, required_r
     return member.role == required_role if required_role else True
 
 
-def check_object_permissions(
+def check_object_permissions(  # noqa: PLR0911
     db: Session, group_id: int, user_id: int, object_user_id: int, is_write: bool = False
 ) -> bool:
     group, member = _group_and_member(db, group_id, user_id)
@@ -165,7 +165,7 @@ def readable_group_ids(db: Session, user_id: int) -> set[int]:
 # --- shared & project-scoped resources ----------------------------------------------------------
 
 
-def visible(
+def visible(  # noqa: C901, PLR0911
     db: Session,
     actor: User | Principal,
     resource: SharedResource,
@@ -239,7 +239,7 @@ def can_read(db: Session, actor: User | Principal, obj, resource: SharedResource
     return visible(db, principal, resource).filter(resource.model.id == obj.id).first() is not None
 
 
-def can_edit(actor: User | Principal, obj, db: Session | None = None) -> bool:
+def can_edit(actor: User | Principal, obj, db: Session | None = None) -> bool:  # noqa: PLR0911
     principal = _as_principal(actor)
     obj_project_id = getattr(obj, "project_id", None)
 

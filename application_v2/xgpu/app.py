@@ -160,7 +160,7 @@ def wire_state(
     )
 
 
-def create_app(
+def create_app(  # noqa: PLR0915
     settings: Settings | None = None,
     bus: EventBus | None = None,
     storage: Storage | None = None,
