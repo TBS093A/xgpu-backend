@@ -105,13 +105,7 @@
      "name",
      "token_prefix",
      "principal_kind",
-     "user_id",
-     "service_account_id",
-     "project_id",
      "scopes",
-     "expires_at",
-     "revoked_at",
-     "last_used_at",
      "created_at"
     ],
     "title": "AccessTokenResponseSchema",
@@ -225,13 +219,7 @@
      "name",
      "token_prefix",
      "principal_kind",
-     "user_id",
-     "service_account_id",
-     "project_id",
      "scopes",
-     "expires_at",
-     "revoked_at",
-     "last_used_at",
      "created_at",
      "token"
     ],
@@ -289,11 +277,7 @@
      "job_id",
      "task_index",
      "workload_type",
-     "status",
-     "progress",
-     "allocated_gpu_uuids",
-     "allocated_cpu_cores",
-     "allocated_ram_mb"
+     "status"
     ],
     "title": "ActiveWorkloadSchema",
     "type": "object"
@@ -367,6 +351,7 @@
      "cpu": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -379,6 +364,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -558,12 +544,9 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
      "path",
-     "is_public",
-     "files",
-     "upload"
+     "is_public"
     ],
     "title": "AiModelResponseSchema",
     "type": "object"
@@ -651,6 +634,7 @@
       "type": "string"
      },
      "input": {
+      "additionalProperties": true,
       "title": "Input",
       "type": "object"
      },
@@ -910,6 +894,7 @@
      "meta": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -959,14 +944,9 @@
      "occurred_at",
      "actor_type",
      "actor_id",
-     "project_id",
      "action",
      "resource_type",
-     "resource_id",
-     "request_id",
-     "before",
-     "after",
-     "meta"
+     "resource_id"
     ],
     "title": "AuditEventSchema",
     "type": "object"
@@ -993,12 +973,13 @@
         "type": "null"
        }
       ],
+      "format": "password",
       "title": "Client Secret"
      },
      "grant_type": {
       "anyOf": [
        {
-        "pattern": "password",
+        "pattern": "^password$",
         "type": "string"
        },
        {
@@ -1008,6 +989,7 @@
       "title": "Grant Type"
      },
      "password": {
+      "format": "password",
       "title": "Password",
       "type": "string"
      },
@@ -1063,6 +1045,7 @@
       "title": "Caller Plugin Id"
      },
      "payload": {
+      "additionalProperties": true,
       "title": "Payload",
       "type": "object"
      },
@@ -1262,8 +1245,6 @@
     "required": [
      "id",
      "pool_id",
-     "user_id",
-     "role",
      "allow_submit",
      "created_at"
     ],
@@ -1273,11 +1254,7 @@
    "ComputePoolCreateSchema": {
     "properties": {
      "access_policy": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/PoolAccessPolicy"
-       }
-      ],
+      "$ref": "#/components/schemas/PoolAccessPolicy",
       "default": "OPEN"
      },
      "description": {
@@ -1321,11 +1298,7 @@
       "type": "array"
      },
      "workload_kind": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/PoolWorkloadKind"
-       }
-      ],
+      "$ref": "#/components/schemas/PoolWorkloadKind",
       "default": "general"
      }
     },
@@ -1397,6 +1370,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -1419,12 +1393,8 @@
     "required": [
      "id",
      "name",
-     "description",
-     "owner_id",
      "workload_kind",
      "region",
-     "labels",
-     "taints",
      "access_policy",
      "created_at",
      "updated_at"
@@ -1760,21 +1730,11 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
-     "description",
      "path",
-     "published_prefix",
-     "active_version",
-     "manifest_sha256",
      "is_public",
      "sealed",
-     "sealed_at",
-     "file_count",
-     "size_bytes",
-     "job_id",
-     "created_at",
-     "upload"
+     "created_at"
     ],
     "title": "DatasetResponseSchema",
     "type": "object"
@@ -1967,6 +1927,7 @@
       "type": "string"
      },
      "params": {
+      "additionalProperties": true,
       "description": "inference-server params: ai_model_id, task, device, runtime, tensor_parallel_size",
       "title": "Params",
       "type": "object"
@@ -2002,6 +1963,7 @@
    "EndpointRevisionCreateSchema": {
     "properties": {
      "params": {
+      "additionalProperties": true,
       "description": "Overrides or full inference-server params (e.g. new ai_model_id or runtime='vllm')",
       "title": "Params",
       "type": "object"
@@ -2041,6 +2003,7 @@
       "type": "string"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -2127,6 +2090,7 @@
       "type": "integer"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -2167,7 +2131,6 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
      "params",
      "min_replicas",
@@ -2177,8 +2140,7 @@
      "created_at",
      "last_request_at",
      "replicas",
-     "open_requests",
-     "revisions"
+     "open_requests"
     ],
     "title": "EndpointSchema",
     "type": "object"
@@ -2330,8 +2292,7 @@
     },
     "required": [
      "created",
-     "server",
-     "agent_token"
+     "server"
     ],
     "title": "ExternalHostImportResponse",
     "type": "object"
@@ -2367,6 +2328,7 @@
      "cpu": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -2405,6 +2367,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -2513,11 +2476,7 @@
       "title": "Region"
      },
      "server_type": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/ServerType"
-       }
-      ],
+      "$ref": "#/components/schemas/ServerType",
       "default": "AI"
      },
      "site": {
@@ -2923,11 +2882,7 @@
    "GroupMemberAddSchema": {
     "properties": {
      "role": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/UserRole"
-       }
-      ],
+      "$ref": "#/components/schemas/UserRole",
       "default": "USER"
      },
      "user_id": {
@@ -3096,7 +3051,6 @@
     },
     "required": [
      "id",
-     "organization_id",
      "name",
      "description",
      "admin_id",
@@ -3282,6 +3236,7 @@
      "metrics": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -3304,6 +3259,7 @@
    "InvokeSchema": {
     "properties": {
      "input": {
+      "additionalProperties": true,
       "description": "e.g. {'prompt': ...}, {'text': ...} or {'image_base64': ...}",
       "title": "Input",
       "type": "object"
@@ -3337,6 +3293,7 @@
    "JobCreateSchema": {
     "properties": {
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -3434,6 +3391,7 @@
       "title": "Last Schedule Attempt At"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -3484,6 +3442,7 @@
      "placement": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -3514,6 +3473,7 @@
      "result": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -3593,26 +3553,16 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "workload_type",
      "params",
-     "placement",
-     "secret_refs",
      "status",
      "priority",
      "error",
      "result",
      "progress",
-     "pending_reason",
-     "pending_detail",
-     "last_schedule_attempt_at",
      "created_at",
      "started_at",
      "finished_at",
-     "pipeline_id",
-     "pipeline_step",
-     "sweep_id",
-     "sweep_trial",
      "tasks"
     ],
     "title": "JobDetailSchema",
@@ -3665,6 +3615,7 @@
       "title": "Last Schedule Attempt At"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -3715,6 +3666,7 @@
      "placement": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -3745,6 +3697,7 @@
      "result": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -3817,26 +3770,16 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "workload_type",
      "params",
-     "placement",
-     "secret_refs",
      "status",
      "priority",
      "error",
      "result",
      "progress",
-     "pending_reason",
-     "pending_detail",
-     "last_schedule_attempt_at",
      "created_at",
      "started_at",
-     "finished_at",
-     "pipeline_id",
-     "pipeline_step",
-     "sweep_id",
-     "sweep_trial"
+     "finished_at"
     ],
     "title": "JobSchema",
     "type": "object"
@@ -3880,6 +3823,7 @@
       "type": "string"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      }
@@ -4335,6 +4279,7 @@
       "title": "Base Version Id"
      },
      "io_signature": {
+      "additionalProperties": true,
       "title": "Io Signature",
       "type": "object"
      },
@@ -4492,6 +4437,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -4529,6 +4475,7 @@
      "output": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -4563,6 +4510,7 @@
      "step": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -4662,6 +4610,7 @@
       "title": "Idempotency Key"
      },
      "input": {
+      "additionalProperties": true,
       "title": "Input",
       "type": "object"
      },
@@ -5350,6 +5299,7 @@
      "result": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -5377,9 +5327,7 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
-     "mode",
      "status",
      "current_step",
      "priority",
@@ -5455,6 +5403,7 @@
      },
      "tolerations": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "maxItems": 32,
@@ -5480,6 +5429,7 @@
    "PlacementPlanRequestSchema": {
     "properties": {
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -5592,6 +5542,7 @@
      },
      "capabilities": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Capabilities",
@@ -5644,6 +5595,7 @@
      },
      "operations": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Operations",
@@ -5655,6 +5607,7 @@
      },
      "requires": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Requires",
@@ -5692,6 +5645,7 @@
      "ui": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -5702,6 +5656,7 @@
      },
      "unmet_dependencies": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Unmet Dependencies",
@@ -5718,20 +5673,9 @@
      "version",
      "kind",
      "tool_namespace",
-     "base_url",
-     "source_repo",
-     "source_ref",
      "state",
      "health_status",
-     "last_health_check_at",
-     "last_error",
-     "catalog_revision",
-     "requires",
-     "capabilities",
-     "operations",
-     "unmet_dependencies",
-     "enabled_dependents",
-     "ui"
+     "catalog_revision"
     ],
     "title": "PluginInstallationResponse",
     "type": "object"
@@ -5748,6 +5692,7 @@
      },
      "artifacts": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Artifacts",
@@ -5835,6 +5780,7 @@
       "title": "Idempotency Key"
      },
      "input_payload": {
+      "additionalProperties": true,
       "title": "Input Payload",
       "type": "object"
      },
@@ -5860,6 +5806,7 @@
      "output_payload": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -5893,6 +5840,7 @@
      },
      "steps": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Steps",
@@ -5908,26 +5856,13 @@
      "id",
      "plugin_id",
      "operation_name",
-     "idempotency_key",
      "actor_type",
      "actor_id",
-     "caller_plugin_id",
-     "project_id",
-     "correlation_id",
      "status",
      "mode",
      "cancel_semantics",
-     "steps",
-     "progress",
-     "deadline_at",
-     "input_payload",
-     "output_payload",
-     "error",
-     "logs_url",
-     "artifacts",
      "created_at",
-     "updated_at",
-     "finished_at"
+     "updated_at"
     ],
     "title": "PluginOperationResponse",
     "type": "object"
@@ -5947,6 +5882,7 @@
       "title": "Base Url"
      },
      "manifest": {
+      "additionalProperties": true,
       "title": "Manifest",
       "type": "object"
      }
@@ -6037,6 +5973,7 @@
      "hard_limit": {
       "anyOf": [
        {
+        "exclusiveMinimum": 0.0,
         "type": "number"
        },
        {
@@ -6194,11 +6131,7 @@
    "ProjectMemberUpsertSchema": {
     "properties": {
      "role": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/ProjectRole"
-       }
-      ],
+      "$ref": "#/components/schemas/ProjectRole",
       "default": "MEMBER"
      },
      "user_id": {
@@ -6386,13 +6319,8 @@
     "required": [
      "id",
      "organization_id",
-     "group_id",
      "slug",
      "name",
-     "description",
-     "owner_id",
-     "max_priority",
-     "max_guest_tasks",
      "created_at"
     ],
     "title": "ProjectResponseSchema",
@@ -6604,9 +6532,6 @@
      "id",
      "name",
      "version",
-     "pool_id",
-     "provider_user_id",
-     "gpu_sku",
      "user_gpu_hour",
      "user_cpu_hour",
      "provider_gpu_hour",
@@ -6674,9 +6599,6 @@
     "required": [
      "id",
      "status",
-     "revision_id",
-     "output",
-     "error",
      "created_at",
      "finished_at"
     ],
@@ -6756,6 +6678,7 @@
      "manifest": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -6782,6 +6705,7 @@
       "title": "Notes"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -6824,11 +6748,7 @@
       "title": "Description"
      },
      "kind": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/SecretKind"
-       }
-      ],
+      "$ref": "#/components/schemas/SecretKind",
       "default": "GENERIC"
      },
      "name": {
@@ -6933,12 +6853,9 @@
      "project_id",
      "name",
      "kind",
-     "description",
      "current_version",
-     "created_by_actor",
      "created_at",
-     "updated_at",
-     "revoked_at"
+     "updated_at"
     ],
     "title": "SecretRefResponseSchema",
     "type": "object"
@@ -7109,6 +7026,7 @@
      "cpu": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7173,6 +7091,7 @@
         "type": "array"
        },
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7192,6 +7111,7 @@
      "labels": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7215,6 +7135,7 @@
      "last_metrics": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7247,11 +7168,7 @@
       "title": "Lifecycle Reason"
      },
      "lifecycle_state": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/NodeLifecycleState"
-       }
-      ],
+      "$ref": "#/components/schemas/NodeLifecycleState",
       "default": "SCHEDULABLE"
      },
      "lifecycle_updated_at": {
@@ -7336,6 +7253,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -7374,37 +7292,13 @@
      "name",
      "gpu",
      "cpu",
-     "ram",
      "type",
      "worker_type",
      "description",
      "status",
-     "lifecycle_state",
-     "lifecycle_reason",
-     "lifecycle_updated_at",
-     "drain_deadline_at",
      "is_shared",
      "tasks_limit",
-     "site",
-     "region",
-     "pool_id",
-     "pool_name",
-     "labels",
-     "taints",
-     "capabilities",
-     "last_heartbeat_at",
-     "agent_version",
-     "agent_runner",
-     "last_metrics",
-     "active_workloads",
-     "checks_passed",
-     "checks_failed",
-     "reputation",
-     "external_plugin_id",
-     "external_uid",
-     "external_resource_version",
-     "management_mode",
-     "last_observed_at"
+     "site"
     ],
     "title": "ServerResponseSchema",
     "type": "object"
@@ -7595,6 +7489,7 @@
      "cpu": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7659,6 +7554,7 @@
         "type": "array"
        },
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7678,6 +7574,7 @@
      "labels": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7701,6 +7598,7 @@
      "last_metrics": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -7733,11 +7631,7 @@
       "title": "Lifecycle Reason"
      },
      "lifecycle_state": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/NodeLifecycleState"
-       }
-      ],
+      "$ref": "#/components/schemas/NodeLifecycleState",
       "default": "SCHEDULABLE"
      },
      "lifecycle_updated_at": {
@@ -7822,6 +7716,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -7864,37 +7759,13 @@
      "name",
      "gpu",
      "cpu",
-     "ram",
      "type",
      "worker_type",
      "description",
      "status",
-     "lifecycle_state",
-     "lifecycle_reason",
-     "lifecycle_updated_at",
-     "drain_deadline_at",
      "is_shared",
      "tasks_limit",
      "site",
-     "region",
-     "pool_id",
-     "pool_name",
-     "labels",
-     "taints",
-     "capabilities",
-     "last_heartbeat_at",
-     "agent_version",
-     "agent_runner",
-     "last_metrics",
-     "active_workloads",
-     "checks_passed",
-     "checks_failed",
-     "reputation",
-     "external_plugin_id",
-     "external_uid",
-     "external_resource_version",
-     "management_mode",
-     "last_observed_at",
      "token"
     ],
     "title": "ServerWithTokenSchema",
@@ -7979,10 +7850,8 @@
      "id",
      "project_id",
      "name",
-     "description",
      "is_active",
-     "created_at",
-     "revoked_at"
+     "created_at"
     ],
     "title": "ServiceAccountResponseSchema",
     "type": "object"
@@ -8014,6 +7883,7 @@
       "type": "string"
      },
      "coverage": {
+      "additionalProperties": true,
       "title": "Coverage",
       "type": "object"
      },
@@ -8025,6 +7895,7 @@
      },
      "findings": {
       "items": {
+       "additionalProperties": true,
        "type": "object"
       },
       "title": "Findings",
@@ -8175,6 +8046,7 @@
       ]
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -8184,12 +8056,7 @@
      }
     },
     "required": [
-     "id",
      "workload_type",
-     "params",
-     "depends_on",
-     "bindings",
-     "error_policy",
      "index",
      "job"
     ],
@@ -8251,6 +8118,7 @@
       "title": "Id"
      },
      "params": {
+      "additionalProperties": true,
       "title": "Params",
       "type": "object"
      },
@@ -8389,6 +8257,7 @@
       ]
      },
      "params": {
+      "additionalProperties": true,
       "description": "Params every trial shares",
       "title": "Params",
       "type": "object"
@@ -8455,6 +8324,7 @@
       "anyOf": [
        {
         "items": {
+         "additionalProperties": true,
          "type": "object"
         },
         "type": "array"
@@ -8554,6 +8424,7 @@
      "result": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -8565,6 +8436,7 @@
      "search_config": {
       "anyOf": [
        {
+        "additionalProperties": true,
         "type": "object"
        },
        {
@@ -8596,12 +8468,10 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
      "workload_type",
      "status",
      "objective",
-     "search_config",
      "max_parallel",
      "priority",
      "error",
@@ -8625,11 +8495,7 @@
    "TaintSchema": {
     "properties": {
      "effect": {
-      "allOf": [
-       {
-        "$ref": "#/components/schemas/TaintEffect"
-       }
-      ],
+      "$ref": "#/components/schemas/TaintEffect",
       "default": "NoSchedule"
      },
      "key": {
@@ -8703,6 +8569,7 @@
       "type": "integer"
      },
      "spec": {
+      "additionalProperties": true,
       "title": "Spec",
       "type": "object"
      },
@@ -8742,10 +8609,7 @@
      "status",
      "attempts",
      "progress",
-     "error",
-     "verifies_task_id",
-     "verification",
-     "attempt_list"
+     "error"
     ],
     "title": "TaskSchema",
     "type": "object"
@@ -8854,14 +8718,11 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "name",
      "extension",
      "size",
      "path",
-     "version",
-     "download_url",
-     "upload_url"
+     "version"
     ],
     "title": "ThreeDModelResponseSchema",
     "type": "object"
@@ -8991,12 +8852,9 @@
     "required": [
      "id",
      "user_id",
-     "project_id",
      "model_id",
-     "job_id",
      "name",
-     "path",
-     "files"
+     "path"
     ],
     "title": "ThreeDRenderResponseSchema",
     "type": "object"
@@ -9067,6 +8925,7 @@
    "TraceSpanIngestSchema": {
     "properties": {
      "attributes": {
+      "additionalProperties": true,
       "title": "Attributes",
       "type": "object"
      },
@@ -9192,6 +9051,7 @@
       ]
      },
      "overrides": {
+      "additionalProperties": true,
       "title": "Overrides",
       "type": "object"
      }
@@ -9208,6 +9068,7 @@
     "description": "Browser form upload (POST multipart) for any file under the object's prefix.",
     "properties": {
      "fields": {
+      "additionalProperties": true,
       "title": "Fields",
       "type": "object"
      },
@@ -9301,9 +9162,7 @@
      "role",
      "is_active",
      "is_banned",
-     "objections",
-     "max_priority",
-     "max_guest_tasks"
+     "objections"
     ],
     "title": "UserAdminResponseSchema",
     "type": "object"
@@ -9575,6 +9434,13 @@
    },
    "ValidationError": {
     "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
      "loc": {
       "items": {
        "anyOf": [
@@ -11201,16 +11067,11 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/AgentShutdownSchema"
-         }
-        ],
+        "$ref": "#/components/schemas/AgentShutdownSchema",
         "default": {
          "grace_seconds": 60,
          "reason": "controlled agent shutdown"
-        },
-        "title": "Data"
+        }
        }
       }
      }
@@ -16053,6 +15914,7 @@
       "content": {
        "application/json": {
         "schema": {
+         "additionalProperties": true,
          "title": "Response Get Organization Overview Organizations  Org Id  Overview Get",
          "type": "object"
         }
@@ -16771,13 +16633,8 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/OperationCancelSchema"
-         }
-        ],
-        "default": {},
-        "title": "Data"
+        "$ref": "#/components/schemas/OperationCancelSchema",
+        "default": {}
        }
       }
      }
@@ -16991,15 +16848,10 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/PluginDisableSchema"
-         }
-        ],
+        "$ref": "#/components/schemas/PluginDisableSchema",
         "default": {
          "cascade": false
-        },
-        "title": "Data"
+        }
        }
       }
      }
@@ -18023,6 +17875,7 @@
       "content": {
        "application/json": {
         "schema": {
+         "additionalProperties": true,
          "title": "Response Get Project Quotas Projects  Project Id  Quotas Get",
          "type": "object"
         }
@@ -18079,6 +17932,7 @@
       "content": {
        "application/json": {
         "schema": {
+         "additionalProperties": true,
          "title": "Response Put Project Quotas Projects  Project Id  Quotas Put",
          "type": "object"
         }
@@ -18868,13 +18722,8 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/NodeLifecycleReasonSchema"
-         }
-        ],
-        "default": {},
-        "title": "Data"
+        "$ref": "#/components/schemas/NodeLifecycleReasonSchema",
+        "default": {}
        }
       }
      }
@@ -18931,15 +18780,10 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/NodeDrainRequestSchema"
-         }
-        ],
+        "$ref": "#/components/schemas/NodeDrainRequestSchema",
         "default": {
          "grace_seconds": 60
-        },
-        "title": "Data"
+        }
        }
       }
      }
@@ -18996,13 +18840,8 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/NodeLifecycleReasonSchema"
-         }
-        ],
-        "default": {},
-        "title": "Data"
+        "$ref": "#/components/schemas/NodeLifecycleReasonSchema",
+        "default": {}
        }
       }
      }
@@ -19165,13 +19004,8 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/NodeLifecycleReasonSchema"
-         }
-        ],
-        "default": {},
-        "title": "Data"
+        "$ref": "#/components/schemas/NodeLifecycleReasonSchema",
+        "default": {}
        }
       }
      }
@@ -19228,15 +19062,10 @@
      "content": {
       "application/json": {
        "schema": {
-        "allOf": [
-         {
-          "$ref": "#/components/schemas/NodeUnquarantineRequestSchema"
-         }
-        ],
+        "$ref": "#/components/schemas/NodeUnquarantineRequestSchema",
         "default": {
          "schedulable": false
-        },
-        "title": "Data"
+        }
        }
       }
      }
@@ -20124,6 +19953,7 @@
      "content": {
       "application/json": {
        "schema": {
+        "additionalProperties": true,
         "title": "Payload",
         "type": "object"
        }
@@ -20188,6 +20018,7 @@
      "content": {
       "application/json": {
        "schema": {
+        "additionalProperties": true,
         "title": "Payload",
         "type": "object"
        }
@@ -20252,6 +20083,7 @@
      "content": {
       "application/json": {
        "schema": {
+        "additionalProperties": true,
         "title": "Payload",
         "type": "object"
        }
