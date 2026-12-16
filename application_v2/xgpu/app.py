@@ -113,6 +113,48 @@ async def _loop(name: str, interval: float, fn: Callable[[], object], tracker: L
         await asyncio.sleep(interval)
 
 
+def wire_state(
+    app: FastAPI,
+    settings: Settings,
+    bus: EventBus | None = None,
+    storage: Storage | None = None,
+    health: HealthPort | None = None,
+) -> None:
+    """Give the app a fresh `app.state`: its adapters, stores, loop tracker and health service.
+
+    `create_app` calls this once. The test suite builds the app once per session (building ~200
+    routes is most of a test's setup) and calls this before each test, so no test sees another's
+    adapters or state.
+    """
+    from fastapi.datastructures import State
+
+    from xgpu.secrets.store import build_secret_store
+    from xgpu.security.policy_broker import ToolPolicyBroker
+    from xgpu.security.sandbox import ExecutorSupervisor
+    from xgpu.telemetry.sql_store import build_telemetry_store
+
+    state = app.state = State()
+    state.settings = settings
+    state.startup_done = False
+    state.bus = bus or build_bus(settings.event_bus_backend, settings.redis_url)
+    state.storage = storage or build_storage(settings)
+    state.secret_store = build_secret_store(settings)
+    state.telemetry_store = build_telemetry_store(settings)
+    state.policy_broker = ToolPolicyBroker()
+    state.executor_supervisor = ExecutorSupervisor()
+    state.loop_tracker = LoopTracker(stale_multiplier=settings.loop_stale_multiplier)
+    state.health = health or HealthService(
+        checks=[
+            DatabaseCheck(get_engine),
+            EventBusCheck(state.bus),
+            StorageCheck(state.storage),
+            ReconcilerLoopsCheck(state.loop_tracker),
+        ],
+        timeout_seconds=settings.health_check_timeout_seconds,
+        startup_ready=lambda: state.startup_done,
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     bus: EventBus | None = None,
@@ -123,18 +165,16 @@ def create_app(
     validate_production_keys(settings)  # fail fast: missing, weak or reused keys in production
     ImageAdmissionMode.parse(settings.image_admission)  # a typo in XGPU_IMAGE_ADMISSION fails startup
     import_all_models()
-    loop_tracker = LoopTracker(stale_multiplier=settings.loop_stale_multiplier)
-    startup_done = False
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        nonlocal startup_done
         if settings.auto_migrate:
             await asyncio.to_thread(run_migrations)
         with unit_of_work() as db:
             setup_super_admin(db)
         _build_routes(app)
-        startup_done = True
+        app.state.startup_done = True
+        loop_tracker = app.state.loop_tracker
         if isinstance(app.state.storage, FakeStorage) and settings.storage_backend != "fake":
             logger.warning("MINIO_URL is not set: presigned URLs are fake, agents cannot transfer files")
         # Storage may come up after the backend (docker-compose, k8s): keep trying in the background.
@@ -164,29 +204,7 @@ def create_app(
                 task.cancel()
 
     app = FastAPI(title="xgpu", version=CORE_API_VERSION, lifespan=lifespan)
-    app.state.settings = settings
-    app.state.bus = bus or build_bus(settings.event_bus_backend, settings.redis_url)
-    app.state.storage = storage or build_storage(settings)
-    from xgpu.secrets.store import build_secret_store
-    from xgpu.security.policy_broker import ToolPolicyBroker
-    from xgpu.security.sandbox import ExecutorSupervisor
-    from xgpu.telemetry.sql_store import build_telemetry_store
-
-    app.state.secret_store = build_secret_store(settings)
-    app.state.telemetry_store = build_telemetry_store(settings)
-    app.state.policy_broker = ToolPolicyBroker()
-    app.state.executor_supervisor = ExecutorSupervisor()
-    app.state.loop_tracker = loop_tracker
-    app.state.health = health or HealthService(
-        checks=[
-            DatabaseCheck(get_engine),
-            EventBusCheck(app.state.bus),
-            StorageCheck(app.state.storage),
-            ReconcilerLoopsCheck(loop_tracker),
-        ],
-        timeout_seconds=settings.health_check_timeout_seconds,
-        startup_ready=lambda: startup_done,
-    )
+    wire_state(app, settings, bus=bus, storage=storage, health=health)
 
     import uuid as _uuid
 

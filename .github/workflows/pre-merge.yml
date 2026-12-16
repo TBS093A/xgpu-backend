@@ -152,7 +152,8 @@ jobs:
         run: |
           set -uo pipefail
           pip install --quiet -r "$APP_DIR/requirements-dev.txt"
-          (cd "$APP_DIR" && python -m pytest -q -p no:cacheprovider \
+          # -n 4: the runner's 4 vCPUs, one PostgreSQL database per worker (tests/README.md)
+          (cd "$APP_DIR" && python -m pytest -q -p no:cacheprovider -n 4 \
              --cov=xgpu --cov-report=xml:../coverage.xml --cov-report=term tests) 2>&1 | tee pytest.log
           rc=${PIPESTATUS[0]}
           # pytest's own last line, e.g. "53 passed, 2 skipped in 61.31s"
