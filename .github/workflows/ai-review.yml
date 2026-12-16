@@ -1,0 +1,77 @@
+# AI review: the `reviewer` subagent (.claude/agents/reviewer.md) reviews a PR against the rules
+# in CLAUDE.md and posts its verified findings as a PR comment, the way `/review` does locally.
+#
+# Opt-in and advisory:
+# - it runs only when a maintainer adds the "ai-review" label (each run is billed). To review
+#   again after new commits, remove the label and add it again;
+# - without the ANTHROPIC_API_KEY repository secret it records "skipped" and does nothing;
+# - it is not part of the pre-merge gate, so it never blocks a merge. The human review stays the
+#   decision.
+#
+# Trust: it runs on `pull_request`, so a fork PR gets no secrets (and the action skips forks).
+# Claude may only read the code, run read-only git/gh commands and comment; it has no Edit/Write
+# and cannot push. The tool list is an allowlist, enforced with `--permission-mode default`.
+name: ai-review
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  REVIEW_MODEL: claude-sonnet-5-5   # claude-opus-5-5 for a deeper review at a higher cost
+  REVIEW_MAX_TURNS: "40"            # bounds the cost of one run
+
+jobs:
+  review:
+    name: reviewer subagent
+    if: github.event.label.name == 'ai-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: no API key - skip
+        if: env.HAS_KEY != 'true'
+        run: echo "ANTHROPIC_API_KEY is not set in this repository; AI review skipped." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: env.HAS_KEY == 'true'
+        with:
+          fetch-depth: 0            # the reviewer diffs against the base branch
+          persist-credentials: false
+
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        if: env.HAS_KEY == 'true'
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            BASE: origin/${{ github.base_ref }}
+
+            1. Run the `reviewer` subagent on `origin/${{ github.base_ref }}...HEAD`. Pass it only
+               the range, not your own view of the change, so its context stays fresh.
+            2. Verify each finding it returns against the code yourself. Drop the ones that do not
+               hold.
+            3. Post ONE comment on the PR with `gh pr comment ${{ github.event.pull_request.number }} --body "..."`:
+               the confirmed findings, most severe first, each with `path:line`, the scenario that
+               breaks and the severity (blocker / should-fix / nit), and the reviewer's verdict line.
+               Start the comment with "AI review (advisory)". If nothing survived verification,
+               say so in one line.
+            4. For each blocker, also add an inline comment on its line.
+            Do not change any file. Do not approve or request changes; only comment.
+          claude_args: |
+            --model ${{ env.REVIEW_MODEL }}
+            --max-turns ${{ env.REVIEW_MAX_TURNS }}
+            --permission-mode default
+            --allowedTools "Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
