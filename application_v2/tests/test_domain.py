@@ -13,6 +13,16 @@ def test_allowed_transitions_change_status():
     assert task.status == TaskStatus.SUCCEEDED
 
 
+def test_a_refused_move_names_the_entity_and_both_statuses():
+    # The message is what an agent gets as the 409 detail of a refused event (agent/api.py).
+    attempt = SimpleNamespace(status=AttemptStatus.FAILED)
+    with pytest.raises(InvalidTransition) as refused:
+        transition(attempt, AttemptStatus.RUNNING)
+    assert str(refused.value) == "SimpleNamespace: FAILED -> RUNNING is not allowed"
+    assert (refused.value.current, refused.value.target) == (AttemptStatus.FAILED, AttemptStatus.RUNNING)
+    assert attempt.status == AttemptStatus.FAILED
+
+
 def test_same_status_is_a_noop():
     job = SimpleNamespace(status=JobStatus.RUNNING)
     assert transition(job, JobStatus.RUNNING) is False

@@ -75,6 +75,10 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
   import-linter, pytest with coverage, Semgrep, Trivy (fs, config, image) and an image smoke test.
   `post-merge` reruns it on `develop` together with the frontend UI tests, and `release` publishes
   the image.
+- `mutation` (weekly and by hand) runs mutmut on the rule modules listed in
+  `application_v2/setup.cfg` and reports surviving mutants. When you change one of those modules,
+  run `mutmut run` locally (see `tests/README.md`). Do not leave a new survivor in the code you
+  changed without a reason.
 - Plugins (`xgpu-plugin-infra`, `xgpu-plugin-harness`, `xgpu-plugin-artex`) are separate repos.
   Their CI validates their `plugin.manifest.json` with this repo's `xgpu.plugins`, and this repo's
   CI validates their latest released manifests (`plugin-manifests` job). Bump `CORE_API_VERSION`
