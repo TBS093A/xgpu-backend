@@ -68,7 +68,7 @@ def _register_admission_gated_plugin(client, admin_headers) -> None:
     assert e.status_code == 200, e.text
 
 
-def test_sec08_digest_pinning_drift_blocks_and_mcp_bypass_rejected(api, client):
+def test_digest_pinning_drift_blocks_and_mcp_bypass_rejected(api, client):
     """SEC08: Approved digest passes; tag/digest/SHA/adapter/dep/profile drift or cross-project or MCP bypass is blocked."""
     admin = api.login("root", "root-password")
     alice = api.user("adm_alice")
@@ -216,7 +216,7 @@ def test_sec08_digest_pinning_drift_blocks_and_mcp_bypass_rejected(api, client):
     assert "REVOKED" in blocked_rest.text
 
 
-def test_sec08_error_partial_and_expired_scans_blocked_without_valid_exception(api, client):
+def test_error_partial_and_expired_scans_blocked_without_valid_exception(api, client):
     """SEC08: ERROR never approved; PARTIAL/VULNERABLE require explicit exception owner/reason; expired decisions fail."""
     carol = api.user("adm_carol")
     proj = _create_project(client, carol, "CarolAdmOrg", "CarolAdmProj")

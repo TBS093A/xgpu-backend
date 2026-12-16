@@ -15,7 +15,7 @@ def _create_project(client, headers: dict, org_name: str, proj_name: str) -> int
     return proj["id"]
 
 
-def test_m01_m02_m04_d02_experiments_metrics_downsampling_lineage_and_clone(api, client):
+def test_experiments_metrics_downsampling_lineage_and_clone(api, client):
     """M01 + M02 + M04 + D02: Experiment comparison, idempotent 10k metrics w/ downsampling & ranks, immutable model versions & lineage, reproducible clone."""
     alice = api.user("t1_alice")
     proj_id = _create_project(client, alice, "T1Org", "T1Proj")
@@ -167,7 +167,7 @@ def test_m01_m02_m04_d02_experiments_metrics_downsampling_lineage_and_clone(api,
     assert run2["id"] != run1["id"]
 
 
-def test_m03_python_training_sdk_offline_spool_and_trainer_callback():
+def test_python_training_sdk_offline_spool_and_trainer_callback():
     """M03: SDK + TrainerCallback buffer non-blockingly during outage and flush FIFO on reconnect."""
     online = False
     delivered: list[SdkEvent] = []

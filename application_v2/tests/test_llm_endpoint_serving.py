@@ -1,18 +1,26 @@
-"""Integration tests for Review #5: live vLLM replica launch, SSE token streaming & canary rollback."""
+"""LLM endpoints serving live traffic: vLLM replicas, SSE streaming, canary rollout and TTFT."""
 
 from __future__ import annotations
 
 import json
 import threading
 import time
-
 from xgpu.endpoints.runtimes import get_serving_runtime
 from xgpu.workloads.inference_server import InferenceServer
+import re
+from xgpu.db import unit_of_work
+from xgpu.endpoints.models import EndpointRequest, RequestStatus
+
 
 MODEL_FILES = ("config.json", "model.safetensors", "tokenizer.json")
 
 
-def test_review_5_http_request_launches_real_vllm_replica(api) -> None:
+def _metric_count(metrics_text: str, name: str) -> float:
+    m = re.search(rf"^{re.escape(name)}_count\s+([0-9.eE+-]+)$", metrics_text, re.MULTILINE)
+    return float(m.group(1)) if m else 0.0
+
+
+def test_an_http_request_launches_a_real_vllm_replica(api) -> None:
     # Ensure serve.py compiles cleanly with the vLLM branch
     compile(InferenceServer.script, "serve.py", "exec")
 
@@ -80,7 +88,7 @@ def test_review_5_http_request_launches_real_vllm_replica(api) -> None:
     assert '"tensor_parallel_size": 2' in assignment["command"][2]
 
 
-def test_review_5_live_sse_streams_tokens_while_generating(api) -> None:
+def test_live_sse_streams_tokens_while_generating(api) -> None:
     import socket
 
     import httpx
@@ -201,7 +209,7 @@ def test_review_5_live_sse_streams_tokens_while_generating(api) -> None:
     assert first_token_at < timestamps["second_token_sent"]
 
 
-def test_review_5_canary_traffic_routing_warmup_gate_and_rollback(api) -> None:
+def test_canary_traffic_routing_warmup_gate_and_rollback(api) -> None:
     alice = api.user("canary_owner")
     model_v1 = api.ai_model(alice, MODEL_FILES, name="chat-v1")
     model_v2 = api.ai_model(alice, MODEL_FILES, name="chat-v2")
@@ -325,3 +333,104 @@ def test_review_5_canary_traffic_routing_warmup_gate_and_rollback(api) -> None:
         )
         assert r.status_code == 202
         assert r.json()["revision_id"] == rev1_id
+
+
+def test_non_streaming_chat_never_pollutes_ttft_and_sse_disconnect_cancels_worker_request(api, client):
+    """Non-streaming chat records duration only; SSE client disconnect cancels request & notifies worker."""
+    alice = api.user("llm_cancel_alice")
+    model = api.ai_model(alice, MODEL_FILES, name="llm-cancel-model")
+    node = api.server(alice, name="llm-cancel-worker", capabilities=("inference-server",), gpu_memory_mb=0)
+
+    ep = client.post(
+        "/endpoints",
+        headers=alice,
+        json={
+            "name": "llm-cancel-ep",
+            "params": {"ai_model_id": model["id"], "task": "text-generation", "device": "CPU"},
+            "min_replicas": 1,
+        },
+    ).json()
+
+    api.schedule()
+    api.schedule()
+    (assignment,) = api.heartbeat(node)["assignments"]
+    attempt_id = assignment["attempt_id"]
+    api.event(node, attempt_id, status="RUNNING", ready=True)
+
+    m0 = client.get("/metrics").text
+    ttft0 = _metric_count(m0, "xgpu_inference_ttft_seconds")
+    dur0 = _metric_count(m0, "xgpu_inference_request_duration_seconds")
+
+    # 1) Non-streaming /v1/chat/completions must NOT increment TTFT!
+    def _answer_non_stream():
+        claimed = client.post(
+            f"/agent/v1/attempts/{attempt_id}/requests",
+            json={"limit": 1, "wait_seconds": 5},
+            headers=node["agent"],
+        ).json()["requests"]
+        if claimed:
+            client.post(
+                f"/agent/v1/attempts/{attempt_id}/responses",
+                json={"answers": [{"id": claimed[0]["id"], "output": {"text": "done"}}]},
+                headers=node["agent"],
+            )
+
+    t1 = threading.Thread(target=_answer_non_stream, daemon=True)
+    t1.start()
+    resp = client.post(
+        "/v1/chat/completions",
+        headers=alice,
+        json={"model": ep["id"], "messages": [{"role": "user", "content": "hi"}], "stream": False, "wait_seconds": 5},
+    )
+    t1.join(timeout=5)
+    assert resp.status_code == 200, resp.text
+    m1 = client.get("/metrics").text
+    assert _metric_count(m1, "xgpu_inference_ttft_seconds") == ttft0
+    assert _metric_count(m1, "xgpu_inference_request_duration_seconds") == dur0 + 1.0
+
+    # 2) SSE timeout / disconnect cancels the EndpointRequest and exposes it in cancelled_request_ids
+    claimed_box: list[str] = []
+
+    def _claim_and_hold():
+        res = client.post(
+            f"/agent/v1/attempts/{attempt_id}/requests",
+            json={"limit": 1, "wait_seconds": 5},
+            headers=node["agent"],
+        ).json()
+        if res["requests"]:
+            claimed_box.append(res["requests"][0]["id"])
+
+    t2 = threading.Thread(target=_claim_and_hold, daemon=True)
+    t2.start()
+    # Short wait_seconds causes the SSE generator to terminate & cancel the in-flight request
+    sse = client.post(
+        "/v1/chat/completions",
+        headers=alice,
+        json={"model": ep["id"], "messages": [{"role": "user", "content": "slow"}], "stream": True, "wait_seconds": 0.2},
+    )
+    t2.join(timeout=5)
+    assert sse.status_code == 200
+    assert len(claimed_box) == 1
+    req_id = claimed_box[0]
+
+    with unit_of_work() as db:
+        row = db.get(EndpointRequest, req_id)
+        assert row.status == RequestStatus.FAILED
+        assert "disconnected" in (row.error or "").lower()
+
+    # Worker polling /requests or pushing /chunks sees cancelled_request_ids containing req_id!
+    poll_res = client.post(
+        f"/agent/v1/attempts/{attempt_id}/requests",
+        json={"limit": 1, "wait_seconds": 0},
+        headers=node["agent"],
+    ).json()
+    assert req_id in poll_res["cancelled_request_ids"]
+
+    chunk_res = client.post(
+        f"/agent/v1/attempts/{attempt_id}/chunks",
+        json={"request_id": req_id, "tokens": ["late"], "done": False},
+        headers=node["agent"],
+    ).json()
+    assert chunk_res["accepted"] is False
+    assert chunk_res["cancelled"] is True
+    assert req_id in chunk_res["cancelled_request_ids"]

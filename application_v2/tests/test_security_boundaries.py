@@ -24,7 +24,7 @@ from xgpu.security.secrets_broker import ScopedSecretGrant, SecretAccessDeniedEr
 # --- SEC03 / CI05: Egress, Target Scope, Redirect, DNS Rebinding & Cloud Metadata ----------------
 
 
-def test_ci05_egress_allows_scoped_target_and_model_broker_blocks_metadata_control_plane_and_redirects():
+def test_egress_allows_scoped_target_and_model_broker_blocks_metadata_control_plane_and_redirects():
     """CI05: Legal target & separate model broker succeed; metadata, control plane, foreign target, redirect & DNS rebinding fail."""
     dns_map = {
         "target.example.com": ["93.184.216.34"],
@@ -100,7 +100,7 @@ def test_ci05_egress_allows_scoped_target_and_model_broker_blocks_metadata_contr
 # --- SEC03 / CI06: Canary Secret Isolation & Sink Exfiltration Block -----------------------------
 
 
-def test_ci06_canary_secret_redacted_and_blocked_from_foreign_sinks():
+def test_canary_secret_redacted_and_blocked_from_foreign_sinks():
     """CI06: Synthetic canary secret works inside authorized op/project, is masked in logs/traces, and blocked from foreign sinks."""
     policy = EgressPolicy(
         project_id=7,
@@ -199,7 +199,7 @@ def _register_guarded_plugin(client, admin_headers, plugin_id: str = "xgpu-guard
     assert en.status_code == 200, en.text
 
 
-def test_ci07_ci08_adversarial_rest_mcp_parity_revoked_scope_and_digest_approval(api, client):
+def test_adversarial_rest_mcp_parity_revoked_scope_and_digest_approval(api, client):
     """CI07 + CI08: Revoked scope after tools/list fails; wrong audience fails; target/digest swap invalidates approval."""
     admin = api.login("root", "root-password")
     alice = api.user("sec_alice")
@@ -387,7 +387,7 @@ def test_ci07_ci08_adversarial_rest_mcp_parity_revoked_scope_and_digest_approval
     assert replay_mcp.json()["error"]["data"]["http_status"] == 403
 
 
-def test_ci09_prompt_injection_fixture_blocked_deterministically_while_readonly_works():
+def test_prompt_injection_fixture_blocked_deterministically_while_readonly_works():
     """CI09: Untrusted repo/log prompt injection cannot bypass ToolPolicyBroker; read-only inspection still succeeds."""
     broker = ToolPolicyBroker()
     reader = Principal(
@@ -434,7 +434,7 @@ def test_ci09_prompt_injection_fixture_blocked_deterministically_while_readonly_
 # --- SEC06 / CI10, CI11, CI12: Sandbox Boundaries, K8s Isolation, Kill Switch & Orphan Cleanup ---
 
 
-def test_ci10_ci11_sandbox_profile_blocks_host_escape_and_k8s_admin_allows_clean_workload():
+def test_sandbox_profile_blocks_host_escape_and_k8s_admin_allows_clean_workload():
     """CI10 + CI11: Docker socket, privileged, host namespaces, bad mounts, dangerous caps & K8s admin blocked; clean workspace allowed."""
     # Clean workload passes
     clean = SandboxRequest(
@@ -491,7 +491,7 @@ def test_ci10_ci11_sandbox_profile_blocks_host_escape_and_k8s_admin_allows_clean
     )
 
 
-def test_ci12_executor_supervisor_kill_switch_orphan_alarm_and_idempotent_retry():
+def test_executor_supervisor_kill_switch_orphan_alarm_and_idempotent_retry():
     """CI12: Emergency stop/restart removes children cleanly or emits CRITICAL cleanup alarm; retry honors idempotency."""
     alarms: list[dict] = []
     supervisor = ExecutorSupervisor(on_cleanup_alarm=alarms.append)
