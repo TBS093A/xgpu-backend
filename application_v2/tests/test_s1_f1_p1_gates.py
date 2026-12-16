@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from xgpu.billing import service as billing
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.endpoints.gateway import (
     ConsumerAuthError,
@@ -285,7 +286,7 @@ def test_o04_ha_leader_failover_no_double_assign_or_double_bill_and_outbox_archi
     api.render_job(worker, scene["id"])
 
     # Simulate Leader A starting placement & metering inside a transaction, then crashing (rollback!)
-    t0 = datetime.utcnow()
+    t0 = utcnow()
     storage = FakeStorage()
     db_leader_a = SessionLocal()
     try:

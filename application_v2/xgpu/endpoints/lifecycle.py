@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from xgpu.clock import utcnow
 from xgpu.observability import inference_ttft_seconds
 
 
@@ -66,7 +67,7 @@ class ReplicaHealthRecord:
     last_probe_at: datetime | None = None
     drain_started_at: datetime | None = None
     drain_grace_seconds: int = 60
-    started_at: datetime = field(default_factory=datetime.utcnow)
+    started_at: datetime = field(default_factory=utcnow)
 
     def transition_to(self, target: ReplicaLifecycleState, *, now: datetime, error: str | None = None) -> None:
         if target == self.state:
@@ -131,7 +132,7 @@ class ReplicaLifecycleManager:
         now: datetime | None = None,
         drain_grace_seconds: int = 60,
     ) -> ReplicaHealthRecord:
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         rec = ReplicaHealthRecord(
             replica_id=replica_id,
             endpoint_id=endpoint_id,
@@ -152,7 +153,7 @@ class ReplicaLifecycleManager:
         error: str | None = None,
         now: datetime | None = None,
     ) -> ReplicaHealthRecord:
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         rec = self._require(replica_id)
         if state == ReplicaLifecycleState.READY and not warmup_completed:
             raise ValueError("Replica cannot enter READY before warmup_completed=True")
@@ -206,7 +207,7 @@ class ReplicaLifecycleManager:
         now: datetime | None = None,
         grace_seconds: int | None = None,
     ) -> ReplicaHealthRecord:
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         rec = self._require(replica_id)
         if grace_seconds is not None:
             rec.drain_grace_seconds = grace_seconds

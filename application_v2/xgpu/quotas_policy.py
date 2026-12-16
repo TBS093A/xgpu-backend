@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -50,7 +50,7 @@ class ProjectResourceQuota(Base):
         nullable=False,
         default=LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW,
     )
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class ProjectQuotaReservation(Base):
@@ -66,7 +66,7 @@ class ProjectQuotaReservation(Base):
     ram_mb = Column(Integer, nullable=False, default=0)
     is_running = Column(Boolean, nullable=False, default=False)
     active = Column(Boolean, nullable=False, default=True, index=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     released_at = Column(DateTime, nullable=True)
 
 
@@ -116,7 +116,7 @@ def _get_or_create_quota_locked(db: Session, project_id: int) -> ProjectResource
         .first()
     )
     if quota is None:
-        quota = ProjectResourceQuota(project_id=project_id, updated_at=datetime.utcnow())
+        quota = ProjectResourceQuota(project_id=project_id, updated_at=utcnow())
         db.add(quota)
         db.flush()
         quota = (
@@ -214,7 +214,7 @@ def reserve_project_quota(
         ram_mb=demand.ram_mb,
         is_running=is_running,
         active=True,
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
     )
     db.add(res)
     db.flush()
@@ -242,7 +242,7 @@ def release_project_quota(db: Session, *, job_id: str, gpu_hours_consumed: float
         return
     quota = _get_or_create_quota_locked(db, res.project_id)
     res.active = False
-    res.released_at = datetime.utcnow()
+    res.released_at = utcnow()
     if gpu_hours_consumed > 0:
         quota.used_gpu_hours = float(quota.used_gpu_hours) + float(gpu_hours_consumed)
     db.flush()
@@ -278,7 +278,7 @@ def update_project_quota(
         quota.guaranteed_min_gpus = guaranteed_min_gpus
     if limit_reduction_policy is not None:
         quota.limit_reduction_policy = limit_reduction_policy
-    quota.updated_at = datetime.utcnow()
+    quota.updated_at = utcnow()
     db.flush()
 
     preempt_candidates: list[str] = []

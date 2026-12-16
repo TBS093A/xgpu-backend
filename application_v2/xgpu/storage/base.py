@@ -7,8 +7,10 @@ The storage credentials stay on the server; clients only ever receive signed URL
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Protocol
+
+from xgpu.clock import utcnow
 
 
 class Storage(Protocol):
@@ -163,7 +165,7 @@ class MinioStorage:
     def presign_post(self, prefix: str) -> dict:
         from minio.datatypes import PostPolicy
 
-        policy = PostPolicy(self._bucket, datetime.utcnow() + self._expires)
+        policy = PostPolicy(self._bucket, utcnow() + self._expires)
         policy.add_starts_with_condition("key", prefix)
         fields = self._signer.presigned_post_policy(policy)
         return {"url": f"{self._public_base}/{self._bucket}", "fields": fields}

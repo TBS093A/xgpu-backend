@@ -14,6 +14,7 @@ from xgpu.auth.deps import get_current_principal, principal_user, require_princi
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import JOBS, can_read, visible
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal, get_db
 from xgpu.events.outbox import job_topic
 from xgpu.idempotency import submit_once
@@ -314,7 +315,7 @@ def cancel_job(
     db: Session = Depends(get_db),
 ):
     job = load_editable(db, principal, JOBS, job_id, for_update=True)
-    service.cancel_job(db, job, datetime.utcnow())
+    service.cancel_job(db, job, utcnow())
     db.commit()
     return _detail(job)
 

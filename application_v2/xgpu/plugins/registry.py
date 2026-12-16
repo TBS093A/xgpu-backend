@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.audit.service import record_audit
+from xgpu.clock import utcnow
 from xgpu.events.outbox import emit
 from xgpu.plugins.contract import CORE_API_VERSION, PluginManifest
 from xgpu.plugins.models import PluginHealthStatus, PluginInstallation, PluginState
@@ -143,7 +144,7 @@ def register_plugin(
 
     ``source`` is the (repository, ref) the manifest was read from; None for a hand-registered one.
     """
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     try:
         manifest = parse_manifest(manifest_raw)
         issues = validate_manifest(manifest, core_api_version=CORE_API_VERSION)
@@ -226,7 +227,7 @@ def enable_plugin(
     now: datetime | None = None,
 ) -> PluginInstallation:
     """Enable an installed plugin after verifying all dependencies and capabilities (PLG02)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     row = get_installation_or_404(db, plugin_id)
     manifest = _manifest_of(row)
     _check_collisions(db, manifest, exclude_plugin_id=row.plugin_id)
@@ -269,7 +270,7 @@ def disable_plugin(
     now: datetime | None = None,
 ) -> tuple[PluginInstallation, list[str]]:
     """Disable a plugin; refuses if enabled dependents exist unless ``cascade=True`` (PLG02)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     row = get_installation_or_404(db, plugin_id)
     dependents = find_enabled_dependents(db, plugin_id)
     if dependents and not cascade:
@@ -314,7 +315,7 @@ def check_plugin_health(
     now: datetime | None = None,
 ) -> PluginInstallation:
     """Probe plugin health without disturbing running jobs; marks DEGRADED on process failure (PLG02)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     row = get_installation_or_404(db, plugin_id)
     if row.state == PluginState.DISABLED:
         return row

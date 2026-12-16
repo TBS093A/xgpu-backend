@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy import JSON, BigInteger, Column, DateTime, String
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.db import Base, unit_of_work
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ class OutboxEvent(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     topic = Column(String, nullable=False)
     payload = Column(JSON, nullable=False)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     published_at = Column(DateTime, nullable=True, index=True)
 
 
@@ -35,7 +36,7 @@ def server_topic(server_id: int) -> str:
 
 
 def emit(db: Session, topic: str, event_type: str, **data) -> None:
-    db.add(OutboxEvent(topic=topic, payload={"type": event_type, "at": datetime.utcnow().isoformat(), **data}))
+    db.add(OutboxEvent(topic=topic, payload={"type": event_type, "at": utcnow().isoformat(), **data}))
 
 
 def relay_outbox(bus, batch_size: int = 200) -> int:
@@ -50,7 +51,7 @@ def relay_outbox(bus, batch_size: int = 200) -> int:
             .with_for_update(skip_locked=True)
             .all()
         )
-        now = datetime.utcnow()
+        now = utcnow()
         for row in rows:
             try:
                 bus.publish(row.topic, row.payload)
@@ -72,7 +73,7 @@ def archive_published_outbox(
     """Prune published outbox events older than ``retention_days`` in bounded batches (O04)."""
     from datetime import timedelta
 
-    cutoff = (now or datetime.utcnow()) - timedelta(days=max(0, retention_days))
+    cutoff = (now or utcnow()) - timedelta(days=max(0, retention_days))
     ids = [
         row[0]
         for row in (

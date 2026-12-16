@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime
 
 from sqlalchemy import (
     JSON,
@@ -18,6 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -105,8 +105,8 @@ class Organization(Base):
     slug = Column(String(128), unique=True, index=True, nullable=False)
     name = Column(String(200), nullable=False)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     projects = relationship("Project", back_populates="organization", cascade="all, delete-orphan")
     groups = relationship("Group", back_populates="organization", cascade="all, delete-orphan")
@@ -129,8 +129,8 @@ class Project(Base):
     # Optional project-level quota overrides inherited by project jobs
     max_priority = Column(Integer, nullable=True)
     max_guest_tasks = Column(Integer, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     organization = relationship("Organization", back_populates="projects")
     group = relationship("Group", back_populates="projects")
@@ -148,8 +148,8 @@ class ProjectMember(Base):
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     role = Column(Enum(ProjectRole, name="project_role"), nullable=False, default=ProjectRole.MEMBER)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     project = relationship("Project", back_populates="members")
 
@@ -166,7 +166,7 @@ class ServiceAccount(Base):
     name = Column(String(128), nullable=False)
     description = Column(String(500), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     revoked_at = Column(DateTime, nullable=True)
 
     project = relationship("Project", back_populates="service_accounts")
@@ -193,6 +193,6 @@ class AccessToken(Base):
     expires_at = Column(DateTime, nullable=True, index=True)
     revoked_at = Column(DateTime, nullable=True, index=True)
     last_used_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     service_account = relationship("ServiceAccount", back_populates="tokens")

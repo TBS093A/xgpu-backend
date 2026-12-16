@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Enum, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -43,7 +43,7 @@ class SourceSnapshot(Base):
     sbom_digest = Column(String(128), nullable=False)
     registry_ref = Column(String(512), nullable=True)  # internal registry digest-pinned ref (never mutable tag)
     signature_verified = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     scan_runs = relationship("ScanRun", back_populates="snapshot", cascade="all, delete-orphan")
     decisions = relationship("AdmissionDecision", back_populates="snapshot", cascade="all, delete-orphan")
@@ -62,7 +62,7 @@ class ScanRun(Base):
     coverage = Column(JSON, nullable=False, default=dict)
     findings = Column(JSON, nullable=False, default=list)
     sbom_components = Column(JSON, nullable=False, default=list)
-    scanned_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    scanned_at = Column(DateTime, nullable=False, default=utcnow)
 
     snapshot = relationship("SourceSnapshot", back_populates="scan_runs")
 
@@ -89,7 +89,7 @@ class AdmissionDecision(Base):
     revoked_reason = Column(String(500), nullable=True)
     revoked_at = Column(DateTime, nullable=True)
     drain_plan = Column(JSON, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     snapshot = relationship("SourceSnapshot", back_populates="decisions")
     scan_run = relationship("ScanRun")

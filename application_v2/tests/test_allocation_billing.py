@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 
 from xgpu.billing.models import AllocationUsage, PriceSnapshot
 from xgpu.billing.pricing import RateCardCandidate, Rates, compute_slice_amounts, resolve_rate
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 
 
@@ -86,7 +87,7 @@ def test_one_gpu_job_on_eight_gpu_host_pays_for_one_allocated_gpu_with_versioned
     api.event(host, attempt_id, status="RUNNING")
 
     # Simulate healthy heartbeats keeping the lease active across a 2-hour run
-    t1 = datetime.utcnow() + timedelta(hours=1)
+    t1 = utcnow() + timedelta(hours=1)
     t2 = t1 + timedelta(hours=1)
     with SessionLocal() as session:
         from xgpu.jobs.models import Attempt

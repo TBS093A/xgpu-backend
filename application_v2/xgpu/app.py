@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import iter_route_contexts
 
 from xgpu import workloads  # noqa: F401  (registers built-in workload types)
 from xgpu.config import Settings, get_settings
@@ -84,6 +85,17 @@ async def _ensure_bucket(storage: Storage, tries: int = 60, delay: float = 2.0) 
             await asyncio.sleep(delay)
 
 
+def _build_routes(app: FastAPI) -> None:
+    """Build every route's dependencies and validators now, during startup.
+
+    FastAPI builds them lazily, on the first request, for all routes at once (~0.7-2 s for ~200
+    routes). Without this, the first request after a deploy, often the liveness probe with its 1 s
+    timeout, would pay that cost. Uvicorn accepts no request before the lifespan startup ends.
+    """
+    for _ in iter_route_contexts(app.router.routes):
+        pass
+
+
 async def _loop(name: str, interval: float, fn: Callable[[], object], tracker: LoopTracker | None = None) -> None:
     if tracker is not None:
         tracker.register(name, interval)
@@ -120,6 +132,7 @@ def create_app(
             await asyncio.to_thread(run_migrations)
         with unit_of_work() as db:
             setup_super_admin(db)
+        _build_routes(app)
         startup_done = True
         if isinstance(app.state.storage, FakeStorage) and settings.storage_backend != "fake":
             logger.warning("MINIO_URL is not set: presigned URLs are fake, agents cannot transfer files")

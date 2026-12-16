@@ -1,10 +1,10 @@
 import enum
-from datetime import datetime
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from xgpu.auth.tokens import hash_token, new_secret
+from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.db import Base
 from xgpu.identity.models import UserRole
@@ -57,8 +57,8 @@ class ComputePool(Base):
         default=PoolAccessPolicy.OPEN,
         server_default=PoolAccessPolicy.OPEN.name,
     )
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     servers = relationship("Server", back_populates="pool")
     access_rules = relationship("ComputePoolAccess", back_populates="pool", cascade="all, delete-orphan")
@@ -73,7 +73,7 @@ class ComputePoolAccess(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     role = Column(Enum(UserRole), nullable=True)
     allow_submit = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     pool = relationship("ComputePool", back_populates="access_rules")
 

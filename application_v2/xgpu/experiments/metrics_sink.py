@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.experiments.models import ExperimentRun, RunMetric
 
 
@@ -42,7 +43,7 @@ class PostgresMetricSink:
     def ingest_batch(self, db: Session, *, run_id: str, points: list[MetricPoint]) -> int:
         if not points:
             return 0
-        now = datetime.utcnow()
+        now = utcnow()
         # Deduplicate within the incoming batch itself (last-write or first-write deterministic)
         deduped: dict[tuple[str, int, int], MetricPoint] = {}
         for p in points:
