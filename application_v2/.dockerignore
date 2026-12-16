@@ -5,6 +5,8 @@
 __pycache__/
 *.pyc
 tests/
+# The running app serves its own /openapi.json; the committed snapshot is for CI and reviewers.
+openapi.json
 docker.compose.sh
 Dockerfile
 .dockerignore

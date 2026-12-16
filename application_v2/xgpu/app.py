@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -43,6 +44,10 @@ from xgpu.web.errors import register_error_handlers
 logger = logging.getLogger("xgpu")
 
 APP_DIR = Path(__file__).resolve().parent.parent
+
+# The committed HTTP contract: tests/test_openapi_snapshot.py keeps it equal to the app, and the
+# frontend's CI checks its API calls against it.
+OPENAPI_SNAPSHOT = APP_DIR / "openapi.json"
 
 
 def run_migrations() -> None:
@@ -286,3 +291,8 @@ def create_app(
         app.include_router(router)
     register_error_handlers(app)
     return app
+
+
+def render_openapi(app: FastAPI) -> str:
+    """The OpenAPI document as stable text: sorted keys, so a diff shows only real changes."""
+    return json.dumps(app.openapi(), indent=1, sort_keys=True, ensure_ascii=False) + "\n"

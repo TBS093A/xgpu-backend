@@ -36,6 +36,11 @@ These are the rules every change must respect. `.claude/agents/reviewer.md` chec
 6. **Security defaults.** Clients only ever get presigned URLs. Tokens are hashed at rest. Untrusted
    nodes are sandboxed. Secrets never appear in API responses or logs. Anything that runs on a node
    goes through artifact admission (`xgpu/admission/`).
+7. **The HTTP contract is committed.** `application_v2/openapi.json` must match the app
+   (`tests/test_openapi_snapshot.py`). Regenerate it in the same change as the route or schema,
+   and say in the PR what a client sees differently. The frontend's CI checks its calls against
+   the copy on `develop`, so removing or renaming an operation the frontend uses needs a frontend
+   change first (or an entry in its `api-contract-exceptions.json`).
 
 ## Commands
 
@@ -54,6 +59,7 @@ pytest --cov=xgpu --cov-report=term tests     # with coverage (CI gate: see pre-
 ruff check --config ruff.toml .               # lint (CI runs the same)
 lint-imports                                  # layer contracts (.importlinter)
 alembic revision -m "<what>"                  # then rename to the next NNNN_ number
+XGPU_UPDATE_OPENAPI=1 pytest tests/test_openapi_snapshot.py   # regenerate openapi.json
 tox -e test                                   # the same suite in a clean virtualenv
 ```
 
