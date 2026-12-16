@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from xgpu.clock import utcnow
+
 
 class RetentionPolicy(str, enum.Enum):
     ZERO_RETENTION = "ZERO_RETENTION"
@@ -52,7 +54,7 @@ class EndpointConsumerKey:
     retention_policy: RetentionPolicy = RetentionPolicy.REDACTED_METADATA_ONLY
     revoked: bool = False
     rotated_from_key_id: str | None = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utcnow)
 
     def allows_scope(self, scope: str) -> bool:
         return (not self.revoked) and (scope in self.scopes)
@@ -133,7 +135,7 @@ class InferenceGateway:
             scopes=frozenset({INFERENCE_INVOKE_SCOPE}),
             limits=limits or ConsumerLimits(),
             retention_policy=retention_policy,
-            created_at=now or datetime.utcnow(),
+            created_at=now or utcnow(),
         )
         self._keys_by_id[key.key_id] = key
         self._key_id_by_hash[secret_hash] = key.key_id
@@ -179,7 +181,7 @@ class InferenceGateway:
         now: datetime | None = None,
     ) -> EndpointConsumerKey:
         """Authenticate and enforce per-consumer RPM/TPM/concurrency and backlog isolation (I05)."""
-        ts = now or datetime.utcnow()
+        ts = now or utcnow()
         key = self.authenticate(raw_secret, required_scope=INFERENCE_INVOKE_SCOPE)
         if key.endpoint_id != endpoint_id:
             raise ConsumerAuthError(

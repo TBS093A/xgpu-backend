@@ -1,5 +1,4 @@
 import enum
-from datetime import datetime
 
 from sqlalchemy import (
     JSON,
@@ -15,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -43,7 +43,7 @@ class CreditEntry(Base):
     server_id = Column(Integer, ForeignKey("servers.id", ondelete="SET NULL"), nullable=True)
     seconds = Column(Float, nullable=True)
     note = Column(String(500), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow, index=True)
 
 
 class RateCard(Base):
@@ -65,8 +65,8 @@ class RateCard(Base):
     provider_gpu_hour = Column(Numeric(14, 4), nullable=False)
     provider_cpu_hour = Column(Numeric(14, 4), nullable=False, default=0)
     is_active = Column(Boolean, nullable=False, default=True, index=True)
-    effective_from = Column(DateTime, nullable=False, default=datetime.utcnow)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    effective_from = Column(DateTime, nullable=False, default=utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (UniqueConstraint("name", "version", name="uq_rate_cards_name_version"),)
 
@@ -88,7 +88,7 @@ class PriceSnapshot(Base):
     user_cpu_hour = Column(Numeric(14, 4), nullable=False)
     provider_gpu_hour = Column(Numeric(14, 4), nullable=False)
     provider_cpu_hour = Column(Numeric(14, 4), nullable=False)
-    captured_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    captured_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class AllocationUsage(Base):
@@ -116,7 +116,7 @@ class AllocationUsage(Base):
     user_charge = Column(Numeric(14, 4), nullable=False)
     provider_cost = Column(Numeric(14, 4), nullable=False)
     platform_margin = Column(Numeric(14, 4), nullable=False)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow, index=True)
 
     __table_args__ = (
         UniqueConstraint("attempt_id", "period_start", "period_end", name="uq_allocation_usage_slice"),
@@ -144,9 +144,9 @@ class ProjectBudget(Base):
         default=BudgetExceededPolicy.BLOCK_NEW_JOBS,
     )
     reserved_amount = Column(Numeric(14, 4), nullable=False, default=0)
-    period_start = Column(DateTime, nullable=False, default=datetime.utcnow)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    period_start = Column(DateTime, nullable=False, default=utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
 class BudgetAlert(Base):
@@ -160,7 +160,7 @@ class BudgetAlert(Base):
     threshold_pct = Column(Integer, nullable=False)
     spent_amount = Column(Numeric(14, 4), nullable=False)
     limit_amount = Column(Numeric(14, 4), nullable=False)
-    fired_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    fired_at = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (
         UniqueConstraint("budget_id", "period_start", "threshold_pct", name="uq_budget_alert_dedup"),

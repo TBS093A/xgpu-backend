@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from xgpu.admission.models import AdmissionDecision, AdmissionState, ScanRun, ScanRunStatus, SourceSnapshot
 from xgpu.audit.service import record_audit
+from xgpu.clock import utcnow
 from xgpu.events.outbox import emit
 
 ADMISSION_TOPIC = "admission"
@@ -65,7 +66,7 @@ def register_snapshot_and_scan(
     now: datetime | None = None,
 ) -> tuple[SourceSnapshot, ScanRun]:
     """Persist an immutable SourceSnapshot and its Quarantine ScanRun report."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     _validate_pinned_refs(commit_sha=commit_sha, artifact_digest=artifact_digest, registry_ref=registry_ref)
 
     snapshot = SourceSnapshot(
@@ -132,7 +133,7 @@ def decide_admission(
     now: datetime | None = None,
 ) -> AdmissionDecision:
     """Create a project- and profile-scoped AdmissionDecision pinned to ``(snapshot_id, scan_run_id)``."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     snapshot = db.get(SourceSnapshot, snapshot_id)
     scan = db.get(ScanRun, scan_run_id)
     if snapshot is None or scan is None or scan.snapshot_id != snapshot.id:
@@ -213,7 +214,7 @@ def verify_dispatch_admission(
     Raises HTTP 403 on any drift (tag/digest/SHA/adapter/profile/deps), missing signature,
     expired decision, revoked decision, or project mismatch.
     """
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     if registry_ref is not None and "@sha256:" not in registry_ref:
         raise HTTPException(
             status_code=403,
@@ -292,7 +293,7 @@ def revoke_decision(
     now: datetime | None = None,
 ) -> AdmissionDecision:
     """Revoke an active AdmissionDecision, blocking future starts and creating an explicit drain/stop plan."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     decision = db.get(AdmissionDecision, decision_id)
     if decision is None:
         raise HTTPException(status_code=404, detail="AdmissionDecision not found")
@@ -344,7 +345,7 @@ def revoke_by_advisory(
     now: datetime | None = None,
 ) -> list[AdmissionDecision]:
     """Re-evaluate active APPROVED decisions against a newly published CVE/package advisory and revoke matches (SEC08)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     active = db.query(AdmissionDecision).filter(AdmissionDecision.state == AdmissionState.APPROVED).all()
     revoked: list[AdmissionDecision] = []
     inst_map = running_instances_by_decision or {}

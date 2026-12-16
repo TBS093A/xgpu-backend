@@ -13,7 +13,6 @@ Security invariants:
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,6 +24,7 @@ from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_readable
 from xgpu.authz.policy import SERVERS
+from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.live import active_workloads
 from xgpu.compute.models import Server
@@ -126,7 +126,7 @@ def ingest_gpu_health(
     elif not principal.is_admin and server.user_id != principal.user_id:
         raise HTTPException(status_code=403, detail="Not enough permissions for this server")
 
-    now = datetime.utcnow()
+    now = utcnow()
     samples = [
         DeviceHealthSample(
             device_uuid=s.device_uuid,

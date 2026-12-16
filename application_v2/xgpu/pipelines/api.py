@@ -13,6 +13,7 @@ from xgpu.auth.deps import principal_user, require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import PIPELINES, visible
+from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.idempotency import submit_once
 from xgpu.jobs.api import JobSchema, job_summary
@@ -149,6 +150,6 @@ def cancel_pipeline(
     db: Session = Depends(get_db),
 ):
     pipeline = load_editable(db, actor, PIPELINES, pipeline_id, for_update=True)
-    service.cancel_pipeline(db, pipeline, datetime.utcnow())
+    service.cancel_pipeline(db, pipeline, utcnow())
     db.commit()
     return _present(pipeline)

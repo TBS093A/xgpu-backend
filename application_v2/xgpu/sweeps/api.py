@@ -13,6 +13,7 @@ from xgpu.auth.deps import principal_user, require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import SWEEPS, visible
+from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.idempotency import submit_once
 from xgpu.jobs.api import JobSchema, job_summary
@@ -199,7 +200,7 @@ def report_trial_metric(
     sweep = load_editable(db, actor, SWEEPS, sweep_id, for_update=True)
     try:
         outcome = service.report_trial_metric(
-            db, sweep, trial_index, step=data.step, value=data.value, now=datetime.utcnow()
+            db, sweep, trial_index, step=data.step, value=data.value, now=utcnow()
         )
     except WorkloadError as exc:
         db.rollback()
@@ -213,6 +214,6 @@ def cancel_sweep(
     sweep_id: str, actor: Principal = Depends(require_principal("jobs:cancel")), db: Session = Depends(get_db)
 ):
     sweep = load_editable(db, actor, SWEEPS, sweep_id, for_update=True)
-    service.cancel_sweep(db, sweep, datetime.utcnow())
+    service.cancel_sweep(db, sweep, utcnow())
     db.commit()
     return _present(sweep)

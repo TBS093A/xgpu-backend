@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from xgpu.audit.context import get_request_id
 from xgpu.audit.models import AuditEvent
 from xgpu.auth.principal import Principal
+from xgpu.clock import utcnow
 from xgpu.identity.models import User
 from xgpu.secrets.masking import sanitize_payload
 
@@ -42,7 +43,7 @@ def record_audit(
     """Append an immutable, sanitized AuditEvent inside the caller's transaction."""
     actor_type, actor_id = _actor_fields(actor)
     event = AuditEvent(
-        occurred_at=now or datetime.utcnow(),
+        occurred_at=now or utcnow(),
         actor_type=actor_type,
         actor_id=actor_id,
         project_id=project_id,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
     JSON,
@@ -20,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -40,7 +40,7 @@ class Experiment(Base):
     name = Column(String(128), nullable=False)
     description = Column(Text, nullable=True)
     tags = Column(JSON, nullable=False, default=list)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     runs = relationship("ExperimentRun", back_populates="experiment", cascade="all, delete-orphan")
 
@@ -64,8 +64,8 @@ class ExperimentRun(Base):
     dataset_version_id = Column(String(64), nullable=True, index=True)
     base_model_version_id = Column(String(36), nullable=True, index=True)
     manifest = Column(JSON, nullable=True)  # Immutable RunManifest snapshot (M04)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow, index=True)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     experiment = relationship("Experiment", back_populates="runs")
 
@@ -81,7 +81,7 @@ class RunMetric(Base):
     step = Column(Integer, nullable=False)
     rank = Column(Integer, nullable=False, default=0)
     value = Column(Float, nullable=False)
-    recorded_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    recorded_at = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (UniqueConstraint("run_id", "name", "step", "rank", name="uq_run_metric_point"),)
 
@@ -98,7 +98,7 @@ class ModelFamily(Base):
     framework = Column(String(64), nullable=False, default="pytorch")
     license = Column(String(128), nullable=True)
     model_card = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     versions = relationship("ModelVersion", back_populates="family", cascade="all, delete-orphan")
 
@@ -121,7 +121,7 @@ class ModelVersion(Base):
     stage = Column(Enum(ModelStage, name="model_stage"), nullable=False, default=ModelStage.STAGING, index=True)
     aliases = Column(JSON, nullable=False, default=list)
     promotion_history = Column(JSON, nullable=False, default=list)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     family = relationship("ModelFamily", back_populates="versions")
 

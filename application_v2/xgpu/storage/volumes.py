@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
+from xgpu.clock import utcnow
+
 
 class VolumeBackendKind(str, enum.Enum):
     K8S_PVC = "k8s_pvc"
@@ -44,7 +46,7 @@ class VolumeRef:
     size_gb: int = 100
     dataset_version_id: str | None = None
     storage_class: str | None = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utcnow)
 
     def __post_init__(self) -> None:
         if not self.mount_path.startswith("/") or ".." in self.mount_path.split("/"):

@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from xgpu.clock import utcnow
 from xgpu.identity.models import User
 from xgpu.jobs import service as jobs
 from xgpu.jobs.domain import JOB_TERMINAL, JobStatus, transition
@@ -237,7 +238,7 @@ def create_sweep(
             seed=seed,
             n_startup_trials=n_startup_trials,
         )
-        now = datetime.utcnow()
+        now = utcnow()
         search_config = {
             "strategy": strategy,
             "base_params": dict(params),

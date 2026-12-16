@@ -2,12 +2,13 @@
 
 import logging
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import jwt
 from sqlalchemy.orm import Session
 
 from xgpu.auth.tokens import hash_token
+from xgpu.clock import utcnow
 from xgpu.config import get_settings
 from xgpu.identity.models import Token, User, UserRole, get_password_hash
 
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def create_user_token(user: User, db: Session) -> str:
     settings = get_settings()
-    expiration = datetime.utcnow() + timedelta(hours=settings.user_token_hours)
+    expiration = utcnow() + timedelta(hours=settings.user_token_hours)
     token_data = {
         "sub": user.login,
         "id": user.id,
@@ -44,7 +45,7 @@ def verify_token(token: str | None, db: Session) -> User | None:
     db_token = db.query(Token).filter(Token.token_hash == hash_token(token)).first()
     if not db_token:
         return None
-    if db_token.expiration < datetime.utcnow():
+    if db_token.expiration < utcnow():
         db.delete(db_token)
         db.commit()
         return None
@@ -52,7 +53,7 @@ def verify_token(token: str | None, db: Session) -> User | None:
 
 
 def cleanup_expired_tokens(db: Session) -> int:
-    deleted = db.query(Token).filter(Token.expiration < datetime.utcnow()).delete()
+    deleted = db.query(Token).filter(Token.expiration < utcnow()).delete()
     db.commit()
     return deleted
 
