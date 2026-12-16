@@ -30,10 +30,10 @@ from xgpu.catalog.schemas import (
     UploadPolicy,
 )
 from xgpu.db import get_db
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
-from xgpu.storage.files import FileSchema, file_page, folder_query
+from xgpu.web.files import FileSchema, file_page, folder_query
 from xgpu.tenancy.service import require_project_access
 
 router = APIRouter(tags=["catalog"])

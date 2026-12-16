@@ -15,10 +15,10 @@ from xgpu.authz.guards import load_editable, load_readable
 from xgpu.authz.policy import SWEEPS, visible
 from xgpu.clock import utcnow
 from xgpu.db import get_db
-from xgpu.idempotency import submit_once
+from xgpu.web.idempotency import submit_once
 from xgpu.jobs.api import JobSchema, job_summary
 from xgpu.jobs.domain import JobStatus
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
 from xgpu.sweeps import service

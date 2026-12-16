@@ -17,7 +17,7 @@ from xgpu.audit.models import AuditEvent
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
 from xgpu.db import get_db
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.tenancy.service import can_manage_project
 
 router = APIRouter(prefix="/audit", tags=["audit"])
