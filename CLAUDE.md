@@ -76,6 +76,11 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
 
 ## Workflow
 
+- `ci-gate.py`, `build-pr-comment.py` and `ci-shared.py` come from
+  [TBS093A/xgpu-ci](https://github.com/TBS093A/xgpu-ci), pinned in `.github/ci-shared.lock`.
+  Never edit them here: the `shared-ci` check fails on that. Change them in xgpu-ci, then run
+  `python3 ci-shared.py update <commit>`. This repository's rows of the PR comment table are in
+  `.github/ci-gates.json`.
 - Branch from `develop`: `feat/…`, `fix/…`, `docs/…`, `chore/…`. PRs target `develop`.
 - Commits follow Conventional Commits with a scope: `feat(servers): …`, `fix(security): …`.
 - The PR description says **what** changed and **why this way** (alternatives considered, the rule
