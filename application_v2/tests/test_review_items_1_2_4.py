@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from xgpu.cli import XgpuControlPlaneClient, run_cli
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.jobs.domain import AttemptStatus, TaskStatus, Verification
 from xgpu.jobs.models import Job
@@ -44,7 +45,7 @@ def test_review_2_late_upload_from_lost_attempt_does_not_overwrite_published_out
     scene = api.blend_model(owner, name="retry-scene")
     job = api.render_job(owner, scene["id"], frame_start=1, frame_end=1)
 
-    t0 = datetime.utcnow()
+    t0 = utcnow()
     api.schedule(now=t0)
     hb1 = api.heartbeat(srv)
     assert len(hb1["assignments"]) == 1
@@ -59,7 +60,7 @@ def test_review_2_late_upload_from_lost_attempt_does_not_overwrite_published_out
 
     # Attempt 2 picks up the task with a DISTINCT isolated prefix
     api.heartbeat(srv)
-    api.schedule(now=datetime.utcnow())
+    api.schedule(now=utcnow())
     hb2 = api.heartbeat(srv)
     assert len(hb2["assignments"]) == 1
     a2 = hb2["assignments"][0]
@@ -209,7 +210,7 @@ def test_review_4a_verification_deadline_resolves_missing_checker_as_inconclusiv
         scene = api.blend_model(job_owner, name="ver-scene")
         job = api.render_job(job_owner, scene["id"], frame_start=1, frame_end=1)
 
-        t0 = datetime.utcnow()
+        t0 = utcnow()
         api.schedule(now=t0)
         hb = api.heartbeat(srv)
         a_id = hb["assignments"][0]["attempt_id"]

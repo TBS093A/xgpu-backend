@@ -1,20 +1,33 @@
 import enum
 
-from passlib.context import CryptContext
+import bcrypt
 from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
 from xgpu.db import Base
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# bcrypt reads at most 72 bytes of a password. passlib, which made the hashes already stored,
+# cut longer passwords to 72 bytes silently; bcrypt 5 raises instead, so cut them here the same way.
+BCRYPT_MAX_PASSWORD_BYTES = 72
+
+
+def _password_bytes(password: str) -> bytes:
+    return password.encode("utf-8")[:BCRYPT_MAX_PASSWORD_BYTES]
 
 
 def get_password_hash(password: str) -> str:
-    return pwd_context.hash(password)
+    """A bcrypt hash (``$2b$``, 12 rounds), the same format passlib produced."""
+    return bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt(rounds=12)).decode("ascii")
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
+    """True when the password matches; False for a missing or malformed hash."""
+    if not hashed_password:
+        return False
+    try:
+        return bcrypt.checkpw(_password_bytes(plain_password), hashed_password.encode("ascii"))
+    except ValueError:
+        return False
 
 
 class UserRole(str, enum.Enum):

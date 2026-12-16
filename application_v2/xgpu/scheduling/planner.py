@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from xgpu.authz.policy import usable_server_ids_via_groups
 from xgpu.billing import service as billing
+from xgpu.clock import utcnow
 from xgpu.compute.pools import allowed_pool_ids_for_users
 from xgpu.config import get_settings
 from xgpu.identity.models import User
@@ -54,7 +55,7 @@ def plan_job_placement(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Dry-run placement plan before submitting a job (no database writes)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     settings = get_settings()
     workload = get_workload(workload_type)
     if workload.internal:
@@ -110,7 +111,7 @@ def explain_job_placement(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return persisted per-group pending reasons plus a live dry-run evaluation for pending groups (S04)."""
-    now = now or datetime.utcnow()
+    now = now or utcnow()
     settings = get_settings()
     owner = db.get(User, job.user_id)
     workload = get_workload(job.workload_type)

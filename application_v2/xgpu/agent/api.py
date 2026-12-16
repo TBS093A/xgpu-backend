@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from xgpu.admission.images import ImageAdmissionDenied, ImageAdmissionMode, check_image_admission
 from xgpu.auth.deps import get_current_server
+from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.models import Server, ServerStatus
 from xgpu.config import get_settings
@@ -111,7 +112,7 @@ def update_self(
     # set every registration: an agent too old to say stays visibly unknown, not a stale version
     server.agent_version = data.agent_version
     server.agent_runner = data.runner
-    _mark_alive(server, datetime.utcnow())
+    _mark_alive(server, utcnow())
     emit(db, server_topic(server.id), "server.online", server_id=server.id)
     db.commit()
     return {
@@ -203,7 +204,7 @@ def heartbeat(
     storage: Storage = Depends(get_storage),
 ):
     settings = get_settings()
-    now = datetime.utcnow()
+    now = utcnow()
     _mark_alive(server, now)
     if data.metrics is not None:
         server.last_metrics = data.metrics
@@ -304,7 +305,7 @@ def refresh_transfer_credentials(
     Refuses attempts owned by another node (404), non-active attempts (409), or attempts whose
     lease has already expired (409).
     """
-    now = datetime.utcnow()
+    now = utcnow()
     attempt = _lock_leased_attempt(db, server, attempt_id, now)
     job, _task, _workload, assignment = _build_assignment(db, attempt, storage)
     settings = get_settings()
@@ -333,7 +334,7 @@ def resolve_attempt_secrets(
     """
     from xgpu.audit.service import record_audit
 
-    now = datetime.utcnow()
+    now = utcnow()
     attempt = _lock_leased_attempt(db, server, attempt_id, now)
     job = attempt.task.job
     secret_names = list(job.secret_refs or [])
@@ -389,7 +390,7 @@ def attempt_event(
     if attempt.status not in ATTEMPT_ACTIVE:
         return {"accepted": False, "stop": True, "status": attempt.status}
 
-    now = datetime.utcnow()
+    now = utcnow()
     _mark_alive(server, now)
     job = attempt.task.job
     job_id = job.id
@@ -469,7 +470,7 @@ def agent_controlled_shutdown(
 ):
     """Controlled agent stop (S05): blocks new placements and requests graceful checkpoints instead of
     immediately failing/restarting all running attempts."""
-    now = datetime.utcnow()
+    now = utcnow()
     reason = data.reason or "controlled agent shutdown"
     active = (
         db.query(Attempt)

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, Index, Integer, String, Text
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
@@ -27,7 +27,7 @@ class TelemetryGpuSampleRow(Base):
     ecc_uncorrected = Column(Integer, nullable=False, default=0)
     throttled = Column(Boolean, nullable=False, default=False)
     unsupported_metrics = Column(JSON, nullable=False, default=list)
-    sampled_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    sampled_at = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (
         Index("ix_telemetry_gpu_proj_ts", "project_id", "sampled_at"),
@@ -48,7 +48,7 @@ class TelemetryLogRow(Base):
     operation_id = Column(String(64), nullable=True)
     job_id = Column(String(64), nullable=True)
     attempt_id = Column(Integer, nullable=True)
-    timestamp = Column(DateTime, nullable=False, default=datetime.utcnow)
+    timestamp = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (
         Index("ix_telemetry_logs_proj_ts", "project_id", "timestamp"),
@@ -68,7 +68,7 @@ class TelemetrySpanRow(Base):
     project_id = Column(Integer, nullable=True)
     status = Column(String(32), nullable=False, default="OK")
     attributes = Column(JSON, nullable=False, default=dict)
-    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=False, default=utcnow)
     duration_ms = Column(Float, nullable=False, default=0.0)
 
     __table_args__ = (
@@ -89,6 +89,6 @@ class TelemetryAlertRow(Base):
     code = Column(String(64), nullable=False)
     message = Column(Text, nullable=False)
     attempt_id = Column(Integer, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
     __table_args__ = (Index("ix_telemetry_alerts_proj_ts", "project_id", "created_at"),)

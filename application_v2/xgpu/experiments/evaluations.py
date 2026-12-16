@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from xgpu.clock import utcnow
+
 
 class MetricDirection(str, enum.Enum):
     HIGHER_IS_BETTER = "HIGHER_IS_BETTER"
@@ -53,7 +55,7 @@ class ModelEvaluationRun:
     passed: bool
     deltas_vs_baseline: dict[str, float]
     failure_reasons: tuple[str, ...]
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utcnow)
 
     def to_dict(self) -> dict[str, Any]:
         return {

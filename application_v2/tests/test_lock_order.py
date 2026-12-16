@@ -4,8 +4,8 @@ instead of deadlocking (a failing attempt can fail the job and cancel the other 
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.jobs import service
 
@@ -36,7 +36,7 @@ def test_reports_on_one_job_are_serialized_by_the_job_row(api):
     worker.start()
     assert not done.wait(0.5), "the second report must wait for the job"
 
-    service.fail_attempt(holder, api.storage, attempt, datetime.utcnow(), "boom")  # fails the job, cancels the other
+    service.fail_attempt(holder, api.storage, attempt, utcnow(), "boom")  # fails the job, cancels the other
     holder.commit()
     holder.close()
     worker.join(10)

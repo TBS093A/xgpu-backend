@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from xgpu.clock import utcnow
+
 
 class TrialState(str, enum.Enum):
     RUNNING = "RUNNING"
@@ -271,7 +273,7 @@ class HpoStudyController:
         self.searcher = searcher
         self.pruner = pruner or AshaPruner(maximize=searcher.maximize)
         self.budget = budget or StudyBudget()
-        self.started_at = started_at or datetime.utcnow()
+        self.started_at = started_at or utcnow()
         self.trials: list[TrialRecord] = []
         self.stop_reason: str | None = None
 
@@ -299,7 +301,7 @@ class HpoStudyController:
         return self.stop_reason
 
     def next_trial(self, *, now: datetime | None = None) -> TrialRecord | None:
-        if self._check_budget(now or datetime.utcnow()) is not None:
+        if self._check_budget(now or utcnow()) is not None:
             return None
         params = self.searcher.suggest(self.trials)
         trial = TrialRecord(trial_id=len(self.trials) + 1, params=params, state=TrialState.RUNNING)

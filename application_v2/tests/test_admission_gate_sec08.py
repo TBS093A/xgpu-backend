@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from xgpu.admission.models import AdmissionDecision, ScanRunStatus
+from xgpu.clock import utcnow
 from xgpu.db import unit_of_work
 from xgpu.plugins.transport import FakePluginTransport
 
@@ -298,7 +299,7 @@ def test_sec08_error_partial_and_expired_scans_blocked_without_valid_exception(a
     # Force expiry -> dispatch verify transitions to EXPIRED and blocks
     with unit_of_work() as db:
         row = db.get(AdmissionDecision, dec_id)
-        row.expires_at = datetime.utcnow() - timedelta(minutes=5)
+        row.expires_at = utcnow() - timedelta(minutes=5)
 
     exp_res = client.post(
         "/admission/v1/verify",

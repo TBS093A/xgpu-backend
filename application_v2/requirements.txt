@@ -6,10 +6,8 @@ pydantic==2.14.4
 psycopg2-binary==2.9.13  # 2.9.7 has no wheels for Python 3.12
 sqlalchemy==2.0.37
 alembic==1.13.2
-passlib==1.7.4
-bcrypt==4.0.1
-python-jose==3.5.0  # 3.4.0 pins pyasn1<0.5
-pyasn1==0.6.5  # transitive (python-jose, rsa); 0.4.8 has eight HIGH CVEs
+bcrypt==5.1.0  # used directly; passlib (unmaintained, imports `crypt`, gone in Python 3.13) removed
+PyJWT==2.15.1  # replaced python-jose (unfixed CRITICAL CVE-2026-85394, rsa/ecdsa/pyasn1 baggage)
 python-multipart==0.0.34  # 0.0.5 had five HIGH CVEs (fixed by 0.0.30)
 prometheus_client==0.21.1
 requests==2.31.0

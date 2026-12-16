@@ -6,17 +6,17 @@ provenance and sanitized before/after diffs without secret values.
 
 from __future__ import annotations
 
-from datetime import datetime
 
 from sqlalchemy import JSON, BigInteger, Column, DateTime, ForeignKey, Index, Integer, String
 
+from xgpu.clock import utcnow
 from xgpu.db import Base
 
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    occurred_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    occurred_at = Column(DateTime, nullable=False, default=utcnow, index=True)
     actor_type = Column(String(32), nullable=False)  # user | pat | service_account | agent | system
     actor_id = Column(String(128), nullable=False, index=True)
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)

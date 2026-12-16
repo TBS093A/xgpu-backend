@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from xgpu.clock import utcnow
+
 
 # ---------------------------------------------------------------------------
 # I01 — Swappable Serving Runtimes
@@ -216,7 +218,7 @@ class EndpointDeploymentRevision:
     traffic_weight: int = 0  # 0..100
     state: RevisionState = RevisionState.WARMING_UP
     ready_replicas: int = 0
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utcnow)
 
 
 class EndpointRolloutController:

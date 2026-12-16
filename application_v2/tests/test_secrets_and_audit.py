@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
+from xgpu.clock import utcnow
 from xgpu.db import SessionLocal
 from xgpu.events.outbox import OutboxEvent, job_topic
 from xgpu.jobs.models import Attempt
@@ -176,7 +177,7 @@ def test_secrets_lifecycle_attempt_fencing_rotation_and_log_error_masking(api):
     # Expired lease is refused (409)
     with SessionLocal() as session:
         att2 = session.get(Attempt, attempt2_id)
-        att2.lease_expires_at = datetime.utcnow() - timedelta(seconds=10)
+        att2.lease_expires_at = utcnow() - timedelta(seconds=10)
         session.commit()
     assert api.client.post(f"/agent/v1/attempts/{attempt2_id}/secrets", headers=own_node["agent"]).status_code == 409
 
