@@ -54,6 +54,7 @@ from xgpu.observability import (
 )
 from xgpu.pipelines.service import advance_pipelines
 from xgpu.quotas import GuestQuota
+from xgpu.quotas_policy import ProjectQuotaUsage, QuotaDemand
 from xgpu.scheduling.placement import Candidate, Constraints, evaluate_placement
 from xgpu.scheduling.preemption import Evictions
 from xgpu.scheduling.resources import ResourceCapacity
@@ -393,6 +394,7 @@ def assign_pending(
     allowed_pools_by_user = allowed_pool_ids_for_users(db, pools_by_id, users_by_id)
     credit = billing.balances(db, owners) if get_settings().billing else {}
     guests = GuestQuota(db, owners)
+    project_quotas = ProjectQuotaUsage(db, {group.job.project_id for group in groups})
     evictions = Evictions(db, list(servers) if preemption and servers else [])
     group_access_cache: dict[int, set[int]] = {}
     assigned = preempted = 0
@@ -432,6 +434,14 @@ def assign_pending(
             placement=placement,
         )
         effective_req = placement.effective_requirements(requirements)
+        pending_count = sum(1 for t in group.tasks if t.status == TaskStatus.PENDING) or group.size
+        project_demand = QuotaDemand.for_request(effective_req, pending_count)
+        over_quota = project_quotas.pending_decision(job.project_id, project_demand, group.size)
+        if over_quota is not None:
+            _record_pending_decision(db, group, over_quota, now)
+            remaining_pending += 1
+            pending_reason_counts[PendingReason.QUOTA.value] += 1
+            continue
 
         chosen, decision = evaluate_placement(
             candidates,
@@ -555,6 +565,7 @@ def assign_pending(
                 gpu_uuids=gpu_uuids,
             )
         guests.take(job.user_id, sum(1 for candidate in chosen if candidate.owner_id != job.user_id))
+        project_quotas.take(job.project_id, QuotaDemand.for_request(effective_req, len(chosen)))
         _clear_pending_decision(group, now)
         if job.created_at is not None:
             wait_s = max(0.0, (now - job.created_at).total_seconds())
