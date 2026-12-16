@@ -21,6 +21,11 @@
 - **Action & scanner pinning (`ci-gate.py ci-policy`):** Every external GitHub Action must be
   pinned to a full 40-character commit SHA and every scanner image must be pinned to a concrete
   version/digest (never `:latest`).
+- **Pinned gate scripts (`ci-shared.py verify`, gate `shared-ci`):** `ci-gate.py`,
+  `build-pr-comment.py` and `ci-shared.py` are the same in all xgpu repositories and come from
+  `TBS093A/xgpu-ci` at the commit named in `.github/ci-shared.lock`. The check fails when a copy
+  differs from the lock, and when the lock differs from xgpu-ci at that commit, so a PR cannot
+  loosen a gate by editing its local copy (or the copy and the lock together).
 
 ## SEC05 — Verifiable Release Provenance & SBOM
 - `release.yml` generates a CycloneDX SBOM (`sbom.cdx.json`) and a structured `provenance.json`
