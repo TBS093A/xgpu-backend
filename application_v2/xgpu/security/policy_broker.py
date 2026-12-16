@@ -19,9 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import HTTPException
-
 from xgpu.auth.principal import Principal
+from xgpu.errors import AccessDeniedError, DomainError
 
 
 def compute_approval_digest(
@@ -127,17 +126,16 @@ class ApprovalStore:
         now: datetime | None = None,
     ) -> ApprovalGrant:
         if not approval_id:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail=f"Operation {operation_name!r} requires explicit operator approval bound to its digest",
             )
         grant = self._grants.get(approval_id)
         if grant is None:
-            raise HTTPException(status_code=403, detail="Unknown approval_id")
+            raise AccessDeniedError(detail="Unknown approval_id")
         if grant.single_use and approval_id in self._consumed:
-            raise HTTPException(status_code=403, detail="Approval grant has already been consumed")
+            raise AccessDeniedError(detail="Approval grant has already been consumed")
         if grant.is_expired(now):
-            raise HTTPException(status_code=403, detail="Approval grant has expired")
+            raise AccessDeniedError(detail="Approval grant has expired")
 
         expected_digest = compute_approval_digest(
             plugin_id=plugin_id,
@@ -148,8 +146,7 @@ class ApprovalStore:
             artifact_digest=artifact_digest,
         )
         if grant.digest != expected_digest:
-            raise HTTPException(
-                status_code=403,
+            raise AccessDeniedError(
                 detail="Approval digest mismatch: target, revision, artifact digest, or arguments changed after approval",
             )
         if grant.single_use:
@@ -219,7 +216,7 @@ class ToolPolicyBroker:
                     target_revision=target_revision,
                     artifact_digest=artifact_digest,
                 )
-            except HTTPException as exc:
+            except DomainError as exc:
                 return PolicyDecision(allowed=False, reason=str(exc.detail), code="approval_invalid")
             return PolicyDecision(
                 allowed=True,

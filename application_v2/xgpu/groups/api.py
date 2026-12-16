@@ -37,7 +37,7 @@ from xgpu.groups.schemas import (
     GroupUpdateSchema,
 )
 from xgpu.identity.models import User
-from xgpu.pagination import Page, PageParams, paginate
+from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.tenancy.service import require_organization_manager
 
 router = APIRouter(tags=["groups"])

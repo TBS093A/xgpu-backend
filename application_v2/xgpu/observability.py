@@ -1,8 +1,7 @@
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+"""Prometheus metrics of the control plane. Services update them; ``xgpu.web.observability``
+serves them at ``/metrics``."""
 
-router = APIRouter(tags=["observability"])
+from prometheus_client import Counter, Gauge, Histogram
 
 scheduler_passes = Counter("xgpu_scheduler_passes_total", "Scheduler reconciliation passes")
 scheduler_assigned = Counter("xgpu_scheduler_assigned_total", "Attempts assigned by the scheduler")
@@ -68,26 +67,3 @@ loop_consecutive_errors = Gauge(
 )
 pending_task_groups = Gauge("xgpu_pending_task_groups", "Current number of PENDING task groups")
 outbox_backlog = Gauge("xgpu_outbox_backlog", "Current number of unpublished outbox events")
-
-
-@router.get("/metrics")
-def metrics() -> Response:
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
-
-
-@router.get("/health/live")
-async def health_live(request: Request) -> JSONResponse:
-    report = await request.app.state.health.liveness()
-    return JSONResponse(status_code=report.http_status, content=report.to_dict())
-
-
-@router.get("/health/startup")
-async def health_startup(request: Request) -> JSONResponse:
-    report = await request.app.state.health.startup()
-    return JSONResponse(status_code=report.http_status, content=report.to_dict())
-
-
-@router.get("/health/ready")
-async def health_ready(request: Request) -> JSONResponse:
-    report = await request.app.state.health.readiness()
-    return JSONResponse(status_code=report.http_status, content=report.to_dict())

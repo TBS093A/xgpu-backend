@@ -14,10 +14,12 @@ application in this repository.
 These are the rules every change must respect. `.claude/agents/reviewer.md` checks diffs against them.
 
 1. **Hexagonal modules.** Each `xgpu/<module>/` keeps its domain in the middle and its adapters at
-   the edges. HTTP (FastAPI) lives only in `api.py` / `*_api.py`, `auth/deps.py`, `authz/guards.py`
-   and `app.py`. Services, domain and models raise domain errors, not `HTTPException`. This is
-   enforced by `import-linter` (`application_v2/.importlinter`), and the known violations listed
-   there are debt to remove, never a pattern to copy.
+   the edges. HTTP (FastAPI) lives only in `api.py` / `*_api.py`, `auth/deps.py`, `authz/guards.py`,
+   `xgpu/web/` (shared HTTP helpers) and `app.py`. Services, domain and models raise the domain
+   errors of `xgpu/errors.py` (`NotFoundError`, `AccessDeniedError`, `ConflictError`, ...), never
+   `HTTPException`, and `xgpu/web/errors.py` answers them with the same `{"detail": ...}` body.
+   `import-linter` (`application_v2/.importlinter`) enforces this in CI; its `ignore_imports`
+   names only the API layer.
 2. **One place for each rule.** Do not reimplement these rules anywhere else:
    - job/task/attempt state transitions: `xgpu/jobs/domain.py`
    - who may read or change a shared resource: `xgpu/authz/policy.py` (guards in `authz/guards.py`)

@@ -31,6 +31,7 @@ from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState,
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType, WorkerType
 from xgpu.compute.schemas import ServerResponseSchema
 from xgpu.db import get_db
+from xgpu.errors import DomainError
 from xgpu.events.outbox import emit, server_topic
 from xgpu.plugins.contract import DataOwner, PluginManifest
 from xgpu.plugins.models import PluginInstallation, PluginState
@@ -77,7 +78,7 @@ def require_imported_host_owner(db: Session, principal: Principal, server: Serve
     if server.project_id is not None:
         try:
             require_project_access(db, principal, server.project_id, write=True)
-        except HTTPException as exc:
+        except DomainError as exc:
             raise HTTPException(status_code=409, detail="This host is already imported by another owner") from exc
         return
     # a personal (project-less) host: its owner or an admin
