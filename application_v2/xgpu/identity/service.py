@@ -4,7 +4,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta
 
-from jose import jwt
+import jwt
 from sqlalchemy.orm import Session
 
 from xgpu.auth.tokens import hash_token
