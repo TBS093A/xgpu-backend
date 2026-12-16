@@ -1,4 +1,4 @@
-"""Project resource quotas: gang sums, limit reductions and the quota API."""
+"""Project resource quotas: admission of gangs, limit reductions and the quota API."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from xgpu.quotas_policy import (
 )
 
 
-def test_project_resource_quotas_gang_sum_reduction_policy_and_api(api) -> None:
+def test_project_resource_quotas_admit_gangs_and_apply_the_reduction_policy(api) -> None:
     admin_headers = api.user("quota_admin")
     org = api.client.post(
         "/organizations",
@@ -49,7 +49,7 @@ def test_project_resource_quotas_gang_sum_reduction_policy_and_api(api) -> None:
     assert put_resp.status_code == 200, put_resp.text
 
     with SessionLocal() as db:
-        # 2-node gang (2 GPUs/task = 4 GPUs total) reserves gang sum atomically
+        # A 2-node gang of 2 GPUs per task needs 4 GPUs at once: it fits the limit of 4.
         gang_demand = QuotaDemand.for_gang(
             gang_size=2, gpus_per_task=2, cpu_per_task=8.0, ram_mb_per_task=32768, estimated_hours=2.0
         )
@@ -57,13 +57,14 @@ def test_project_resource_quotas_gang_sum_reduction_policy_and_api(api) -> None:
         reserve_project_quota(db, project_id=project_id, job_id="gang-job-1", demand=gang_demand)
         mark_reservation_running(db, "gang-job-1")
 
-        # Another 1-GPU submit immediately fails atomically (4 + 1 > 4)
+        # Another job is admitted: whether it may start next to the gang is the scheduler's check.
+        reserve_project_quota(
+            db, project_id=project_id, job_id="small-job-2", demand=QuotaDemand(gpus=1, cpu_cores=4.0, ram_mb=16384)
+        )
+        # A gang that needs more than the limit at once could never start: refused at submit.
         with pytest.raises(QuotaExceededError) as exc_info:
             reserve_project_quota(
-                db,
-                project_id=project_id,
-                job_id="small-job-2",
-                demand=QuotaDemand(gpus=1, cpu_cores=4.0, ram_mb=16384),
+                db, project_id=project_id, job_id="huge-job-3", demand=QuotaDemand(gpus=5, cpu_cores=0, ram_mb=0)
             )
         assert exc_info.value.resource == "gpus"
         db.commit()
@@ -73,12 +74,13 @@ def test_project_resource_quotas_gang_sum_reduction_policy_and_api(api) -> None:
     assert get_resp.status_code == 200, get_resp.text
     body = get_resp.json()
     assert body["limit"]["gpus"] == 4
-    assert body["used"]["gpus"] == 4
-    assert body["reserved"]["gpus"] == 0
-    assert body["available"]["gpus"] == 0
+    assert body["used"]["concurrent_jobs"] == 1
+    assert body["reserved"]["concurrent_jobs"] == 1 and body["reserved"]["gpus"] == 1
+    assert body["available"]["concurrent_jobs"] == 1
+    assert body["available"]["gpus"] == 4  # no attempt holds a GPU yet
     assert body["guaranteed_min_gpus"] == 1
 
-    # Lowering limit with PREEMPT_EXCESS explicitly identifies excess jobs to preempt
+    # Lowering limit with PREEMPT_EXCESS explicitly identifies excess jobs to preempt, newest first
     with SessionLocal() as db:
         _q, preempt_ids = update_project_quota(
             db,
@@ -87,11 +89,12 @@ def test_project_resource_quotas_gang_sum_reduction_policy_and_api(api) -> None:
             guaranteed_min_gpus=1,
             limit_reduction_policy=LimitReductionPolicy.PREEMPT_EXCESS,
         )
-        assert preempt_ids == ["gang-job-1"]
+        assert preempt_ids == ["small-job-2", "gang-job-1"]
         release_project_quota(db, job_id="gang-job-1", gpu_hours_consumed=3.5)
+        release_project_quota(db, job_id="small-job-2")
         db.commit()
 
         summary = quota_summary(db, project_id)
-        assert summary["used"]["gpus"] == 0
+        assert summary["used"]["concurrent_jobs"] == 0
         assert summary["used"]["gpu_hours"] == pytest.approx(3.5)
         assert summary["available"]["gpus"] == 2
