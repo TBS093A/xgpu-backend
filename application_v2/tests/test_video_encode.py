@@ -115,3 +115,8 @@ def test_encoder_table(codec, device, encoder, quality_flag):
     assert command[command.index("-c:v") + 1] == encoder
     assert command[command.index(quality_flag) + 1] == "18"
     assert "/work/in/frames/%06d.exr" in command and command[-1] == "/work/out/clip.mp4"
+    assert command.index("-apply_trc") < command.index("-i")
+    assert command[command.index("-apply_trc") + 1] == "iec61966_2_1"
+
+    png_cmd = VideoEncode().build_command(params, "png")
+    assert "-apply_trc" not in png_cmd

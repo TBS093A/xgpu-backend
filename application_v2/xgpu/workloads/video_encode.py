@@ -136,9 +136,13 @@ class VideoEncode(Workload):
 
     def build_command(self, params: VideoEncodeParams, frame_extension: str) -> list[str]:
         encoder, quality_args = ENCODERS[(params.codec, params.device)]
+        input_flags: list[str] = ["-framerate", str(params.fps), "-start_number", "1"]
+        if frame_extension.lower() == "exr":
+            # OpenEXR renders are scene-linear; apply the sRGB transfer before 8-bit yuv420p encoding.
+            input_flags += ["-apply_trc", "iec61966_2_1"]
         command = [
             "ffmpeg", "-hide_banner", "-nostats", "-progress", "pipe:1", "-y",
-            "-framerate", str(params.fps), "-start_number", "1",
+            *input_flags,
             "-i", f"{WORK_IN}/frames/%06d.{frame_extension}",
             "-c:v", encoder, *quality_args(str(params.quality)),
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
