@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 HF_BASE_URL = "https://huggingface.co"
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$")
 _REVISION_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
+_PIPELINE_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # Skip redundant non-PyTorch weight formats when safetensors weights are present unless explicitly requested.
 _REDUNDANT_WEIGHT_PATTERNS = (
     "*.h5",
@@ -62,7 +63,31 @@ class HfFileEntry:
     size: int
 
 
+@dataclass(frozen=True)
+class HfModelSummary:
+    repo_id: str
+    author: str | None = None
+    pipeline_tag: str | None = None
+    library_name: str | None = None
+    downloads: int = 0
+    likes: int = 0
+    gated: bool = False
+    private: bool = False
+    tags: tuple[str, ...] = ()
+    last_modified: str | None = None
+
+
 class HuggingFaceClient(Protocol):
+    def search_models(
+        self,
+        query: str = "",
+        *,
+        task: str | None = None,
+        limit: int = 12,
+        token: str | None = None,
+    ) -> list[HfModelSummary]:
+        """Search models on Hugging Face Hub ordered by downloads."""
+
     def list_files(self, repo_id: str, revision: str = "main", *, token: str | None = None) -> list[HfFileEntry]:
         """List files in ``repo_id`` at ``revision``."""
 
@@ -99,6 +124,61 @@ class HttpHuggingFaceClient:
         if token and token.strip():
             headers["Authorization"] = f"Bearer {token.strip()}"
         return headers
+
+    def search_models(
+        self,
+        query: str = "",
+        *,
+        task: str | None = None,
+        limit: int = 12,
+        token: str | None = None,
+    ) -> list[HfModelSummary]:
+        params: dict[str, str] = {
+            "sort": "downloads",
+            "direction": "-1",
+            "limit": str(limit),
+        }
+        if query.strip():
+            params["search"] = query.strip()
+        if task:
+            params["pipeline_tag"] = task
+        url = f"{HF_BASE_URL}/api/models?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(url, headers=self._headers(token), method="GET")
+        try:
+            with self._opener.open(req, timeout=self.timeout_seconds) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise AccessDeniedError("Hugging Face rejected the provided hf_token during search") from None
+            raise UnavailableError(f"Hugging Face search API returned HTTP {exc.code}") from None
+        except Exception as exc:
+            raise UnavailableError(f"Could not reach Hugging Face Hub search API: {exc}") from None
+
+        summaries: list[HfModelSummary] = []
+        for item in rows if isinstance(rows, list) else []:
+            if not isinstance(item, dict):
+                continue
+            repo_id = str(item.get("id") or item.get("modelId") or "").strip()
+            if not repo_id:
+                continue
+            raw_tags = item.get("tags")
+            tags = tuple(str(t) for t in raw_tags[:12] if isinstance(t, str)) if isinstance(raw_tags, list) else ()
+            author = item.get("author") or (repo_id.split("/", 1)[0] if "/" in repo_id else None)
+            summaries.append(
+                HfModelSummary(
+                    repo_id=repo_id,
+                    author=str(author) if author else None,
+                    pipeline_tag=str(item["pipeline_tag"]) if item.get("pipeline_tag") else None,
+                    library_name=str(item["library_name"]) if item.get("library_name") else None,
+                    downloads=int(item.get("downloads") or 0),
+                    likes=int(item.get("likes") or 0),
+                    gated=bool(item.get("gated")),
+                    private=bool(item.get("private")),
+                    tags=tags,
+                    last_modified=str(item["lastModified"]) if item.get("lastModified") else None,
+                )
+            )
+        return summaries
 
     def list_files(self, repo_id: str, revision: str = "main", *, token: str | None = None) -> list[HfFileEntry]:
         quoted_repo = urllib.parse.quote(repo_id, safe="/")
@@ -155,6 +235,24 @@ def validate_revision(revision: str) -> str:
     if not _REVISION_RE.match(cleaned) or ".." in cleaned.split("/"):
         raise InvalidInputError("Invalid Hugging Face revision")
     return cleaned
+
+
+def search_huggingface_models(
+    hf_client: HuggingFaceClient | None = None,
+    *,
+    query: str = "",
+    task: str | None = None,
+    limit: int = 12,
+    hf_token: str | None = None,
+) -> list[HfModelSummary]:
+    """Validate search parameters and query Hugging Face Hub for matching models."""
+    cleaned_query = (query or "").strip()[:120]
+    cleaned_task = (task or "").strip().lower() or None
+    if cleaned_task is not None and not _PIPELINE_TAG_RE.match(cleaned_task):
+        raise InvalidInputError("Invalid Hugging Face pipeline task filter")
+    bounded_limit = max(1, min(int(limit), 30))
+    client = hf_client or HttpHuggingFaceClient()
+    return client.search_models(cleaned_query, task=cleaned_task, limit=bounded_limit, token=hf_token)
 
 
 def _is_safe_path(rel_path: str) -> bool:

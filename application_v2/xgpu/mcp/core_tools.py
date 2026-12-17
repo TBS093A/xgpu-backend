@@ -15,10 +15,16 @@ from sqlalchemy.orm import Session
 
 from xgpu.auth.principal import Principal
 from xgpu.authz.policy import AI_MODELS, visible
-from xgpu.catalog.huggingface import HuggingFaceClient, get_huggingface_pull, start_huggingface_pull
+from xgpu.catalog.huggingface import (
+    HuggingFaceClient,
+    get_huggingface_pull,
+    search_huggingface_models,
+    start_huggingface_pull,
+)
 from xgpu.catalog.schemas import (
     AiModelPullResponseSchema,
     AiModelResponseSchema,
+    HuggingFaceModelSummarySchema,
     HuggingFacePullCreateSchema,
 )
 from xgpu.compute.provisioning import create_server_provision, get_server_provision
@@ -37,6 +43,26 @@ class CoreMcpTool:
     mutating: bool
     input_schema: dict[str, Any]
     handler: Callable[[Session, Principal, Storage, HuggingFaceClient, dict[str, Any], int | None], tuple[dict[str, Any], str]]
+
+
+def _handle_search_huggingface(
+    _db: Session,
+    _principal: Principal,
+    _storage: Storage,
+    hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    query = str(arguments.get("query") or arguments.get("q") or "")
+    task = str(arguments["task"]) if arguments.get("task") else None
+    hf_token = str(arguments["hf_token"]) if arguments.get("hf_token") else None
+    try:
+        limit = int(arguments.get("limit", 12))
+    except (TypeError, ValueError):
+        raise InvalidInputError("Invalid integer argument for 'limit'") from None
+    items = search_huggingface_models(hf_client, query=query, task=task, limit=limit, hf_token=hf_token)
+    serialized = [HuggingFaceModelSummarySchema.model_validate(item).model_dump(mode="json") for item in items]
+    return {"items": serialized, "count": len(serialized)}, f"Found {len(serialized)} Hugging Face model(s)"
 
 
 def _handle_pull_huggingface(
@@ -182,6 +208,26 @@ def _handle_get_server_provision(
 
 
 CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
+    CoreMcpTool(
+        name="catalog.search_huggingface_models",
+        description="Search Hugging Face Hub models by keyword and optional pipeline task before pulling.",
+        required_scopes=("models:read",),
+        mode="sync",
+        mutating=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keyword or owner/model fragment (e.g. 'Qwen2.5-0.5B')"},
+                "task": {
+                    "type": "string",
+                    "description": "Optional pipeline_tag filter (e.g. 'text-generation', 'text-to-image')",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 30, "default": 12},
+                "hf_token": {"type": "string", "description": "Optional token to include private repos (never stored)"},
+            },
+        },
+        handler=_handle_search_huggingface,
+    ),
     CoreMcpTool(
         name="catalog.pull_huggingface_model",
         description=(

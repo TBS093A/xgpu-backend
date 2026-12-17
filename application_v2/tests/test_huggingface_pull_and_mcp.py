@@ -6,18 +6,46 @@ import io
 import time
 import urllib.request
 
-from xgpu.catalog.huggingface import HfFileEntry, _SafeHttpsRedirectHandler, select_repo_files
+from xgpu.catalog.huggingface import HfFileEntry, HfModelSummary, _SafeHttpsRedirectHandler, select_repo_files
 from xgpu.errors import AccessDeniedError, NotFoundError
 
 
 class FakeHuggingFaceClient:
     """In-memory HuggingFaceClient double for deterministic PostgreSQL tests."""
 
-    def __init__(self, repos: dict[str, dict[str, bytes]] | None = None, *, gated: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        repos: dict[str, dict[str, bytes]] | None = None,
+        *,
+        gated: set[str] | None = None,
+        catalog: list[HfModelSummary] | None = None,
+    ) -> None:
         self.repos: dict[str, dict[str, bytes]] = repos or {}
         self.gated: set[str] = gated or set()
+        self.catalog: list[HfModelSummary] = catalog or []
         self.valid_token = "hf_secret_valid_token"
         self.seen_tokens: list[str | None] = []
+
+    def search_models(
+        self,
+        query: str = "",
+        *,
+        task: str | None = None,
+        limit: int = 12,
+        token: str | None = None,
+    ) -> list[HfModelSummary]:
+        self.seen_tokens.append(token)
+        needle = query.strip().lower()
+        results: list[HfModelSummary] = []
+        for item in self.catalog:
+            if item.private and token != self.valid_token:
+                continue
+            if needle and needle not in item.repo_id.lower():
+                continue
+            if task and item.pipeline_tag != task:
+                continue
+            results.append(item)
+        return results[:limit]
 
     def _check(self, repo_id: str, token: str | None) -> dict[str, bytes]:
         self.seen_tokens.append(token)
@@ -242,3 +270,78 @@ def test_mcp_core_tools_pull_and_list_huggingface_models(api):
     ).json()
     items = list_call["result"]["structuredContent"]["items"]
     assert any(item["name"] == "Tiny GPT2 MCP" for item in items)
+
+
+def test_huggingface_search_rest_and_mcp(api):
+    fake_hf = FakeHuggingFaceClient(
+        catalog=[
+            HfModelSummary(
+                repo_id="Qwen/Qwen2.5-0.5B-Instruct",
+                author="Qwen",
+                pipeline_tag="text-generation",
+                library_name="transformers",
+                downloads=1_200_000,
+                likes=900,
+                gated=False,
+                tags=("transformers", "safetensors"),
+            ),
+            HfModelSummary(
+                repo_id="stabilityai/sdxl-turbo",
+                author="stabilityai",
+                pipeline_tag="text-to-image",
+                library_name="diffusers",
+                downloads=850_000,
+                likes=1200,
+                gated=False,
+                tags=("diffusers",),
+            ),
+            HfModelSummary(
+                repo_id="org/private-qwen",
+                author="org",
+                pipeline_tag="text-generation",
+                downloads=10,
+                likes=1,
+                private=True,
+            ),
+        ]
+    )
+    api.client.app.state.hf_client = fake_hf
+    alice = api.user("alice")
+
+    # REST search filters by query & task; private repo omitted without X-HF-Token
+    res = api.client.get(
+        "/ai/models/huggingface/search",
+        params={"q": "qwen", "task": "text-generation", "limit": 10},
+        headers=alice,
+    )
+    assert res.status_code == 200, res.text
+    items = res.json()["items"]
+    assert [i["repo_id"] for i in items] == ["Qwen/Qwen2.5-0.5B-Instruct"]
+    assert items[0]["downloads"] == 1_200_000
+
+    # With X-HF-Token header, private repo is included
+    res_priv = api.client.get(
+        "/ai/models/huggingface/search",
+        params={"q": "qwen"},
+        headers={**alice, "X-HF-Token": fake_hf.valid_token},
+    )
+    assert res_priv.status_code == 200
+    assert {i["repo_id"] for i in res_priv.json()["items"]} == {"Qwen/Qwen2.5-0.5B-Instruct", "org/private-qwen"}
+
+    # Invalid task filter rejected with 422
+    bad_task = api.client.get("/ai/models/huggingface/search", params={"task": "../../bad"}, headers=alice)
+    assert bad_task.status_code == 422
+
+    # MCP catalog.search_huggingface_models works identically
+    mcp_res = api.client.post(
+        "/mcp",
+        json={
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "catalog.search_huggingface_models", "arguments": {"query": "sdxl", "task": "text-to-image"}},
+        },
+        headers=alice,
+    ).json()
+    assert "error" not in mcp_res, mcp_res
+    found = mcp_res["result"]["structuredContent"]["items"]
+    assert [i["repo_id"] for i in found] == ["stabilityai/sdxl-turbo"]
