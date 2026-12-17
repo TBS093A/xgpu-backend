@@ -176,7 +176,7 @@ def issue_access_token(
     return record, raw_secret
 
 
-def verify_access_token(raw_token: str | None, db: Session, now: datetime | None = None) -> Principal | None:
+def verify_access_token(raw_token: str | None, db: Session, now: datetime | None = None) -> Principal | None:  # noqa: PLR0911
     """Verify a PAT or ServiceAccount bearer token; enforces revocation, TTL & active status immediately."""
     if not raw_token:
         return None

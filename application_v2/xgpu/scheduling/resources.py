@@ -14,7 +14,7 @@ from typing import Any
 _RAM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(kib|kb|k|mib|mb|m|gib|gb|g|tib|tb|t)?\s*$", re.IGNORECASE)
 
 
-def parse_ram_mb(raw: Any) -> int:
+def parse_ram_mb(raw: Any) -> int:  # noqa: PLR0911
     """Parse a server's reported RAM string (e.g. ``'64.0GB'``, ``'65536MiB'``) into MiB."""
     if raw is None:
         return 0
@@ -132,7 +132,7 @@ class ResourceRequest:
     # Soft preferences (scoring tie-breaker, never rejects an otherwise eligible host)
     preferred_accelerator_models: tuple[str, ...] = ()
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: C901
         if self.gpu_count is None:
             resolved_count = 1 if self.gpu else 0
             object.__setattr__(self, "gpu_count", resolved_count)

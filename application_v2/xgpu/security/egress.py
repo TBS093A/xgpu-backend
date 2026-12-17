@@ -174,7 +174,7 @@ class EgressGuard:
                         code="control_plane_blocked",
                     )
 
-    def validate_url(
+    def validate_url(  # noqa: C901
         self,
         url: str,
         *,

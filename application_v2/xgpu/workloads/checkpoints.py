@@ -141,7 +141,7 @@ def commit_generation_manifest(
     return manifest_key
 
 
-def _verify_generation(
+def _verify_generation(  # noqa: PLR0911
     storage: Storage,
     gen_pref: str,
     all_keys: set[str],

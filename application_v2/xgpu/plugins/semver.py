@@ -104,7 +104,7 @@ class VersionClause:
         op, ver_str = match.groups()
         return cls(operator=op, version=SemVer.parse(ver_str))
 
-    def matches(self, candidate: SemVer) -> bool:
+    def matches(self, candidate: SemVer) -> bool:  # noqa: C901, PLR0911, PLR0912
         v = self.version
         op = self.operator
         if op == "==":

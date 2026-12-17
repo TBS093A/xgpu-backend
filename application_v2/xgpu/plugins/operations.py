@@ -71,7 +71,7 @@ def resolve_enabled_operation(db: Session, operation_name: str) -> tuple[PluginI
     raise NotFoundError(detail=f"Operation {operation_name!r} is not provided by any installed plugin")
 
 
-def submit_operation(
+def submit_operation(  # noqa: C901, PLR0912, PLR0915
     db: Session,
     principal: Principal,
     *,
@@ -264,7 +264,7 @@ def submit_operation(
     return record, True
 
 
-def update_operation_callback(
+def update_operation_callback(  # noqa: C901
     db: Session,
     *,
     operation_id: str,

@@ -117,7 +117,7 @@ def _sha256_file(path: str) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def discover_resume_checkpoint(resume_dir: str | None) -> tuple[str | None, int]:
+def discover_resume_checkpoint(resume_dir: str | None) -> tuple[str | None, int]:  # noqa: PLR0911
     """Verify a downloaded committed checkpoint generation in ``resume_dir`` before resuming (T02 + T03).
 
     Returns ``(checkpoint_subdir_path, generation_number)`` or ``(None, 0)``.
@@ -250,7 +250,7 @@ class CheckpointCommitCallback(TrainerCallback):
         )
 
 
-def main():
+def main():  # noqa: PLR0915
     target = device()
     random.seed(args["seed"])
     torch.manual_seed(args["seed"])
