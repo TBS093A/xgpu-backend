@@ -53,8 +53,8 @@ def frame_chunks(start: int, end: int, size: int) -> list[tuple[int, int]]:
     return [(s, min(s + size - 1, end)) for s in range(start, end + 1, size)]
 
 
-# File extension Blender gives each format; formats without one here are not checked.
-FRAME_EXTENSIONS = {OutputFormat.PNG: "png", OutputFormat.JPEG: "jpg"}
+# File extension Blender gives each format; all three (PNG, JPEG, OPEN_EXR) are verified.
+FRAME_EXTENSIONS = {OutputFormat.PNG: "png", OutputFormat.JPEG: "jpg", OutputFormat.OPEN_EXR: "exr"}
 
 
 def frame_file(frame: int, output_format: OutputFormat) -> str:

@@ -37,7 +37,7 @@ from xgpu.workloads.outputs import register_dataset
 
 ITEMS_DIR = f"{WORK_IN}/items"
 
-TEXT = frozenset({"txt", "md", "json", "csv", "html"})
+TEXT = frozenset({"txt", "md", "json", "jsonl", "csv", "html"})
 AUDIO = frozenset({"wav", "mp3", "flac", "ogg", "m4a"})
 IMAGES = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"})
 
@@ -48,6 +48,8 @@ class InferenceTask(str, enum.Enum):
     OCR = "ocr"
     CAPTION = "caption"
     CLASSIFICATION = "classification"
+    TEXT_CLASSIFICATION = "text-classification"
+    LLM_GENERATE = "llm-generate"
 
 
 EXTENSIONS = {
@@ -56,6 +58,8 @@ EXTENSIONS = {
     InferenceTask.OCR: IMAGES,
     InferenceTask.CAPTION: IMAGES,
     InferenceTask.CLASSIFICATION: IMAGES,
+    InferenceTask.TEXT_CLASSIFICATION: TEXT,
+    InferenceTask.LLM_GENERATE: TEXT,
 }
 
 
@@ -64,8 +68,18 @@ class BatchInferenceParams(AiModelParams):
     task: InferenceTask
     items_per_task: int = Field(default=100, ge=1, le=1_000)
     batch_size: int = Field(default=8, ge=1, le=256)
-    top_k: int = Field(default=5, ge=1, le=100, description="classification: labels per file")
-    max_chars: int = Field(default=20_000, ge=100, le=1_000_000, description="embeddings: text read per file")
+    top_k: int = Field(default=5, ge=1, le=100, description="classification / text-classification: labels per file")
+    max_chars: int = Field(default=20_000, ge=100, le=1_000_000, description="text tasks: characters read per file")
+    system_prompt: str | None = Field(
+        default=None, max_length=4_000, description="llm-generate: optional system instruction"
+    )
+    max_new_tokens: int = Field(default=256, ge=1, le=8_192, description="llm-generate: max generated tokens per prompt")
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0, description="llm-generate: sampling temperature (0 = greedy)")
+    top_p: float = Field(default=0.95, gt=0.0, le=1.0, description="llm-generate: nucleus sampling top-p")
+    use_vllm: bool = Field(
+        default=True,
+        description="llm-generate: use vLLM engine on CUDA when installed (falls back to transformers automatically)",
+    )
 
 
 # The file names of a chunk travel in the command line (one argument is at most 128 KiB on Linux):
@@ -101,7 +115,8 @@ class BatchInference(AiModelWorkload):
     params_model = BatchInferenceParams
     description = (
         "Apply an AI model of the catalog to every file of a dataset: text embeddings, audio "
-        "transcription, OCR, image captions or classification. The results become a dataset."
+        "transcription, OCR, image captions, image/text classification, or batch LLM generation "
+        "(vLLM/transformers). The results become a dataset."
     )
     script = (Path(__file__).parent / "inference_scripts" / "batch.py").read_text()
 
@@ -137,6 +152,11 @@ class BatchInference(AiModelWorkload):
             "batch_size": params.batch_size,
             "top_k": params.top_k,
             "max_chars": params.max_chars,
+            "system_prompt": params.system_prompt,
+            "max_new_tokens": params.max_new_tokens,
+            "temperature": params.temperature,
+            "top_p": params.top_p,
+            "use_vllm": params.use_vllm,
         }
 
     def item_inputs(self, ctx, start: int, end: int) -> list[dict[str, str]]:

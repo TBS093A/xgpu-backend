@@ -27,6 +27,7 @@ from xgpu.compute.schemas import (
     ServerCreateSchema,
     ServerResponseSchema,
     ServerUpdateSchema,
+    ServerVerificationRecordSchema,
     ServerWithTokenSchema,
 )
 from xgpu.db import get_db
@@ -171,6 +172,49 @@ def get_servers(
 @router.get("/servers/{server_id}", response_model=ServerResponseSchema)
 def get_server(server_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
     return present_server(db, load_readable(db, current_user, SERVERS, server_id))
+
+
+@router.get("/servers/{server_id}/verifications", response_model=list[ServerVerificationRecordSchema])
+def list_server_verifications(
+    server_id: int,
+    rejected_only: bool = True,
+    limit: int = 50,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Recent verification verdicts for attempts run on this node, including rejection reasons."""
+    from xgpu.jobs.domain import AttemptStatus, Verification
+    from xgpu.jobs.models import Attempt, Job, Task
+
+    server = load_readable(db, current_user, SERVERS, server_id)
+    capped = max(1, min(limit, 200))
+    query = (
+        db.query(Attempt, Task, Job)
+        .join(Task, Task.id == Attempt.task_id)
+        .join(Job, Job.id == Task.job_id)
+        .filter(Attempt.server_id == server.id)
+    )
+    if rejected_only:
+        query = query.filter(Attempt.status == AttemptStatus.REJECTED)
+    else:
+        query = query.filter(
+            (Attempt.status == AttemptStatus.REJECTED)
+            | (Task.verification.in_([Verification.PASSED, Verification.FAILED, Verification.INCONCLUSIVE]))
+        )
+    rows = query.order_by(Attempt.id.desc()).limit(capped).all()
+    return [
+        ServerVerificationRecordSchema(
+            attempt_id=attempt.id,
+            task_id=task.id,
+            job_id=job.id,
+            workload_type=job.workload_type,
+            status=attempt.status.value,
+            verification=task.verification.value,
+            error=attempt.error,
+            finished_at=attempt.finished_at,
+        )
+        for attempt, task, job in rows
+    ]
 
 
 # --- Node Lifecycle Operations (S05) ------------------------------------------------------------

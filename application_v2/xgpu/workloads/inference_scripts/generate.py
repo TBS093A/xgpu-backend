@@ -31,10 +31,27 @@ def device():
     return "cpu"
 
 
+def load_pipeline(target, dtype):
+    mode = args.get("mode", "txt2img")
+    if mode == "img2img":
+        from diffusers import AutoPipelineForImage2Image
+
+        return AutoPipelineForImage2Image.from_pretrained(args["model"], torch_dtype=dtype, local_files_only=True)
+    if mode == "controlnet":
+        from diffusers import ControlNetModel, StableDiffusionControlNetPipeline
+
+        controlnet = ControlNetModel.from_pretrained(args["controlnet_dir"], torch_dtype=dtype, local_files_only=True)
+        return StableDiffusionControlNetPipeline.from_pretrained(
+            args["model"], controlnet=controlnet, torch_dtype=dtype, local_files_only=True
+        )
+    return AutoPipelineForText2Image.from_pretrained(args["model"], torch_dtype=dtype, local_files_only=True)
+
+
 def main():
     target = device()
     dtype = torch.float16 if target == "cuda" else torch.float32
-    pipe = AutoPipelineForText2Image.from_pretrained(args["model"], torch_dtype=dtype, local_files_only=True)
+    mode = args.get("mode", "txt2img")
+    pipe = load_pipeline(target, dtype)
     pipe = pipe.to(target)
     pipe.set_progress_bar_config(disable=True)
 
@@ -49,18 +66,28 @@ def main():
             prompt = args["prompts"][item["prompt"]]
             options = {
                 "prompt": prompt,
-                "width": args["width"],
-                "height": args["height"],
                 "num_inference_steps": args["steps"],
                 "guidance_scale": args["guidance_scale"],
                 "generator": torch.Generator(device="cpu").manual_seed(item["seed"]),
             }
+            if mode == "txt2img":
+                options["width"] = args["width"]
+                options["height"] = args["height"]
+            else:
+                from PIL import Image
+
+                src = Image.open(item["input_image"]).convert("RGB").resize((args["width"], args["height"]))
+                options["image"] = src
+                if mode == "img2img":
+                    options["strength"] = args.get("strength", 0.75)
+                elif mode == "controlnet":
+                    options["controlnet_conditioning_scale"] = args.get("controlnet_conditioning_scale", 1.0)
             if args.get("negative_prompt"):
                 options["negative_prompt"] = args["negative_prompt"]  # not every pipeline takes one
             image = pipe(**options).images[0]
             name = f"images/img_{item['index']:06d}.png"
             image.save(os.path.join(args["out"], name))
-            record = {"index": item["index"], "file": name, "prompt": prompt, "seed": item["seed"]}
+            record = {"index": item["index"], "file": name, "prompt": prompt, "seed": item["seed"], "mode": mode}
             out.write(json.dumps(record, ensure_ascii=False) + "\n")
             print(f"Item:{item['index']}", flush=True)
 

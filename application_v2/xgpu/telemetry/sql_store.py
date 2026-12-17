@@ -331,17 +331,90 @@ class TempoTraceQueryAdapter:
         return results
 
 
+class PrometheusMetricsQueryAdapter:
+    """Read adapter querying Prometheus ``/api/v1/query_range`` with server-enforced project labels."""
+
+    def __init__(self, base_url: str, *, timeout: float = 3.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def _build_selector(self, *, project_id: int | None, server_id: int | None, device_uuid: str | None) -> str:
+        matchers: list[str] = []
+        if project_id is not None:
+            matchers.append(f'project_id="{project_id}"')
+        if server_id is not None:
+            matchers.append(f'server_id="{server_id}"')
+        if device_uuid:
+            safe_uuid = device_uuid.replace("\\", "\\\\").replace('"', '\\"')
+            matchers.append(f'device_uuid="{safe_uuid}"')
+        return "{" + ",".join(matchers) + "}" if matchers else ""
+
+    def query_gpu_history(
+        self,
+        *,
+        project_id: int | None,
+        server_id: int | None = None,
+        device_uuid: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        start = now.timestamp() - 3600
+        end = now.timestamp()
+        selector = self._build_selector(project_id=project_id, server_id=server_id, device_uuid=device_uuid)
+        params = urllib.parse.urlencode(
+            {
+                "query": f"xgpu_gpu_utilization_pct{selector}",
+                "start": f"{start:.0f}",
+                "end": f"{end:.0f}",
+                "step": "60",
+            }
+        )
+        req = urllib.request.Request(f"{self.base_url}/api/v1/query_range?{params}", method="GET")
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+            payload = json.loads(resp.read().decode("utf-8"))
+        out: list[dict[str, Any]] = []
+        for series in payload.get("data", {}).get("result", []):
+            metric = series.get("metric", {})
+            sid = int(metric["server_id"]) if str(metric.get("server_id", "")).isdigit() else server_id
+            pid = int(metric["project_id"]) if str(metric.get("project_id", "")).isdigit() else project_id
+            for ts, val in reversed(series.get("values", [])):
+                out.append(
+                    {
+                        "server_id": sid,
+                        "project_id": pid,
+                        "device_uuid": metric.get("device_uuid", device_uuid or "unknown"),
+                        "device_index": int(metric.get("device_index", 0) or 0),
+                        "device_name": metric.get("device_name", "gpu"),
+                        "gpu_util_pct": float(val),
+                        "memory_used_mb": None,
+                        "memory_total_mb": None,
+                        "temperature_c": None,
+                        "power_watts": None,
+                        "xid_errors": [],
+                        "ecc_uncorrected": 0,
+                        "throttled": False,
+                        "unsupported_metrics": [],
+                        "sampled_at": datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat(),
+                    }
+                )
+                if len(out) >= limit:
+                    return out
+        return out
+
+
 class CompositeTelemetryStore:
-    """Delegates durable writes/reads to ``primary`` (PostgreSQL) and optionally queries Loki/Tempo."""
+    """Delegates durable writes/reads to ``primary`` (PostgreSQL) and optionally queries Prometheus/Loki/Tempo."""
 
     def __init__(
         self,
         primary: Any,
         *,
+        prometheus: PrometheusMetricsQueryAdapter | None = None,
         loki: LokiLogQueryAdapter | None = None,
         tempo: TempoTraceQueryAdapter | None = None,
     ) -> None:
         self.primary = primary
+        self.prometheus = prometheus
         self.loki = loki
         self.tempo = tempo
 
@@ -351,6 +424,15 @@ class CompositeTelemetryStore:
     def query_gpu_history(
         self, *, project_id: int | None, server_id: int | None = None, device_uuid: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
+        if self.prometheus is not None:
+            try:
+                external = self.prometheus.query_gpu_history(
+                    project_id=project_id, server_id=server_id, device_uuid=device_uuid, limit=limit
+                )
+                if external:
+                    return external
+            except Exception:
+                pass
         return self.primary.query_gpu_history(
             project_id=project_id, server_id=server_id, device_uuid=device_uuid, limit=limit
         )
@@ -418,14 +500,16 @@ class CompositeTelemetryStore:
 
 
 def build_telemetry_store(settings) -> Any:
-    """Build the configured telemetry store (PostgreSQL durable by default + optional Loki/Tempo)."""
+    """Build the configured telemetry store (PostgreSQL durable by default + optional Prometheus/Loki/Tempo)."""
     backend = getattr(settings, "telemetry_backend", "sql")
     primary: Any = InMemoryTelemetryStore() if backend == "memory" else SqlTelemetryStore()
+    prometheus_url = getattr(settings, "prometheus_url", "") or ""
     loki_url = getattr(settings, "loki_url", "") or ""
     tempo_url = getattr(settings, "tempo_url", "") or ""
-    if loki_url or tempo_url:
+    if prometheus_url or loki_url or tempo_url:
         return CompositeTelemetryStore(
             primary,
+            prometheus=PrometheusMetricsQueryAdapter(prometheus_url) if prometheus_url else None,
             loki=LokiLogQueryAdapter(loki_url) if loki_url else None,
             tempo=TempoTraceQueryAdapter(tempo_url) if tempo_url else None,
         )

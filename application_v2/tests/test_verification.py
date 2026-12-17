@@ -260,9 +260,9 @@ def test_missing_check_output_is_inconclusive(api):
     assert "frame_0001.png" in events["task.check_inconclusive"]["reason"]
 
 
-def test_exr_frames_are_not_checked(api):
+def test_exr_frames_are_checked(api):
     farm = Farm(api, output_format="OPEN_EXR")
     farm.render_on_bob(None)
     details = farm.details()
-    assert details["status"] == "SUCCEEDED"
-    assert [t["verification"] for t in details["tasks"]] == ["SKIPPED"]
+    assert details["status"] == "RUNNING"
+    assert farm.work_task()["verification"] == "PENDING"

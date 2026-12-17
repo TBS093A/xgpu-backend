@@ -7525,6 +7525,68 @@
     "title": "ServerUpdateSchema",
     "type": "object"
    },
+   "ServerVerificationRecordSchema": {
+    "description": "A verified or rejected attempt executed by a compute node, with the rejection reason.",
+    "properties": {
+     "attempt_id": {
+      "title": "Attempt Id",
+      "type": "integer"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "task_id": {
+      "title": "Task Id",
+      "type": "integer"
+     },
+     "verification": {
+      "title": "Verification",
+      "type": "string"
+     },
+     "workload_type": {
+      "title": "Workload Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "attempt_id",
+     "task_id",
+     "job_id",
+     "workload_type",
+     "status",
+     "verification"
+    ],
+    "title": "ServerVerificationRecordSchema",
+    "type": "object"
+   },
    "ServerWithTokenSchema": {
     "description": "Returned only when a token is issued (creation, rotation): the one time it is visible.",
     "properties": {
@@ -19404,6 +19466,78 @@
      }
     ],
     "summary": "Unquarantine Server",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
+  "/servers/{server_id}/verifications": {
+   "get": {
+    "description": "Recent verification verdicts for attempts run on this node, including rejection reasons.",
+    "operationId": "list_server_verifications_servers__server_id__verifications_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "server_id",
+      "required": true,
+      "schema": {
+       "title": "Server Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "rejected_only",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Rejected Only",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ServerVerificationRecordSchema"
+         },
+         "title": "Response List Server Verifications Servers  Server Id  Verifications Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Server Verifications",
     "tags": [
      "servers"
     ]
