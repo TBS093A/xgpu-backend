@@ -790,6 +790,23 @@
    },
    "AttemptSchema": {
     "properties": {
+     "allocated_cpu_cores": {
+      "default": 0.0,
+      "title": "Allocated Cpu Cores",
+      "type": "number"
+     },
+     "allocated_gpu_uuids": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Allocated Gpu Uuids",
+      "type": "array"
+     },
+     "allocated_ram_mb": {
+      "default": 0,
+      "title": "Allocated Ram Mb",
+      "type": "integer"
+     },
      "assigned_at": {
       "format": "date-time",
       "title": "Assigned At",
@@ -836,6 +853,28 @@
        }
       ],
       "title": "Server Id"
+     },
+     "server_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Server Name"
+     },
+     "server_site": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Server Site"
      },
      "started_at": {
       "anyOf": [
@@ -3362,6 +3401,13 @@
       ],
       "title": "Error"
      },
+     "executors": {
+      "items": {
+       "$ref": "#/components/schemas/JobExecutorSchema"
+      },
+      "title": "Executors",
+      "type": "array"
+     },
      "finished_at": {
       "anyOf": [
        {
@@ -3568,6 +3614,47 @@
     "title": "JobDetailSchema",
     "type": "object"
    },
+   "JobExecutorSchema": {
+    "properties": {
+     "active": {
+      "default": false,
+      "title": "Active",
+      "type": "boolean"
+     },
+     "gpu_uuids": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Gpu Uuids",
+      "type": "array"
+     },
+     "server_id": {
+      "title": "Server Id",
+      "type": "integer"
+     },
+     "server_name": {
+      "title": "Server Name",
+      "type": "string"
+     },
+     "site": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Site"
+     }
+    },
+    "required": [
+     "server_id",
+     "server_name"
+    ],
+    "title": "JobExecutorSchema",
+    "type": "object"
+   },
    "JobSchema": {
     "properties": {
      "created_at": {
@@ -3585,6 +3672,13 @@
        }
       ],
       "title": "Error"
+     },
+     "executors": {
+      "items": {
+       "$ref": "#/components/schemas/JobExecutorSchema"
+      },
+      "title": "Executors",
+      "type": "array"
      },
      "finished_at": {
       "anyOf": [
