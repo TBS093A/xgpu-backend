@@ -165,10 +165,10 @@ def delete_server(
 @router.get("/servers", response_model=Page[ServerResponseSchema])
 def get_servers(
     params: PageParams = Depends(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:read")),
     db: Session = Depends(get_db),
 ):
-    page = paginate(visible(db, current_user, SERVERS), params, Server.id)
+    page = paginate(visible(db, principal, SERVERS), params, Server.id)
     page["items"] = present_servers(db, page["items"])
     return page
 
@@ -184,8 +184,12 @@ def get_provision(
 
 
 @router.get("/servers/{server_id}", response_model=ServerResponseSchema)
-def get_server(server_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    return present_server(db, load_readable(db, current_user, SERVERS, server_id))
+def get_server(
+    server_id: int,
+    principal: Principal = Depends(require_principal("servers:read")),
+    db: Session = Depends(get_db),
+):
+    return present_server(db, load_readable(db, principal, SERVERS, server_id))
 
 
 @router.post("/servers/{server_id}/provisions", response_model=ServerProvisionResponseSchema)
@@ -226,14 +230,14 @@ def list_server_verifications(
     server_id: int,
     rejected_only: bool = True,
     limit: int = 50,
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:read")),
     db: Session = Depends(get_db),
 ):
     """Recent verification verdicts for attempts run on this node, including rejection reasons."""
     from xgpu.jobs.domain import AttemptStatus, Verification
     from xgpu.jobs.models import Attempt, Job, Task
 
-    server = load_readable(db, current_user, SERVERS, server_id)
+    server = load_readable(db, principal, SERVERS, server_id)
     capped = max(1, min(limit, 200))
     query = (
         db.query(Attempt, Task, Job)
