@@ -483,6 +483,88 @@
     "title": "AiModelCreateSchema",
     "type": "object"
    },
+   "AiModelPullResponseSchema": {
+    "properties": {
+     "bytes_downloaded": {
+      "title": "Bytes Downloaded",
+      "type": "integer"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "files_done": {
+      "title": "Files Done",
+      "type": "integer"
+     },
+     "files_total": {
+      "title": "Files Total",
+      "type": "integer"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "model_id": {
+      "title": "Model Id",
+      "type": "integer"
+     },
+     "repo_id": {
+      "title": "Repo Id",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "user_id": {
+      "title": "User Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "model_id",
+     "user_id",
+     "repo_id",
+     "revision",
+     "status",
+     "files_total",
+     "files_done",
+     "bytes_downloaded",
+     "created_at"
+    ],
+    "title": "AiModelPullResponseSchema",
+    "type": "object"
+   },
    "AiModelResponseSchema": {
     "properties": {
      "files": {
@@ -3293,6 +3375,109 @@
      }
     },
     "title": "HeartbeatSchema",
+    "type": "object"
+   },
+   "HuggingFacePullCreateSchema": {
+    "properties": {
+     "allow_patterns": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Allow Patterns",
+      "type": "array"
+     },
+     "background": {
+      "default": true,
+      "description": "When true, stream files in the background and return immediately with a pollable pull ID",
+      "title": "Background",
+      "type": "boolean"
+     },
+     "hf_token": {
+      "anyOf": [
+       {
+        "maxLength": 512,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Optional Hugging Face access token for gated/private repos (never stored or logged)",
+      "title": "Hf Token"
+     },
+     "ignore_patterns": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Ignore Patterns",
+      "type": "array"
+     },
+     "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
+     },
+     "repo_id": {
+      "description": "Hugging Face model repository ID (e.g. 'Qwen/Qwen2.5-0.5B-Instruct' or 'sshleifer/tiny-gpt2')",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Repo Id",
+      "type": "string"
+     },
+     "revision": {
+      "default": "main",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Revision",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo_id"
+    ],
+    "title": "HuggingFacePullCreateSchema",
+    "type": "object"
+   },
+   "HuggingFacePullResponseSchema": {
+    "properties": {
+     "model": {
+      "$ref": "#/components/schemas/AiModelResponseSchema"
+     },
+     "pull": {
+      "$ref": "#/components/schemas/AiModelPullResponseSchema"
+     }
+    },
+    "required": [
+     "model",
+     "pull"
+    ],
+    "title": "HuggingFacePullResponseSchema",
     "type": "object"
    },
    "InvokeSchema": {
@@ -11643,6 +11828,101 @@
     ]
    }
   },
+  "/ai/models/pull-huggingface": {
+   "post": {
+    "description": "Create an AI model and pull a Hugging Face Hub repository directly into object storage.",
+    "operationId": "pull_ai_model_from_huggingface_ai_models_pull_huggingface_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HuggingFacePullCreateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HuggingFacePullResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Pull Ai Model From Huggingface",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/ai/models/pulls/{pull_id}": {
+   "get": {
+    "description": "Poll status and download progress for a Hugging Face model pull.",
+    "operationId": "get_ai_model_pull_ai_models_pulls__pull_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pull_id",
+      "required": true,
+      "schema": {
+       "title": "Pull Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AiModelPullResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Ai Model Pull",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
   "/ai/models/{model_id}": {
    "delete": {
     "operationId": "delete_ai_model_ai_models__model_id__delete",
@@ -11785,6 +12065,58 @@
      }
     ],
     "summary": "Update Ai Model",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/ai/models/{model_id}/pulls": {
+   "get": {
+    "description": "List recent Hugging Face Hub pulls for an AI model.",
+    "operationId": "get_ai_model_pulls_ai_models__model_id__pulls_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "model_id",
+      "required": true,
+      "schema": {
+       "title": "Model Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AiModelPullResponseSchema"
+         },
+         "title": "Response Get Ai Model Pulls Ai Models  Model Id  Pulls Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Ai Model Pulls",
     "tags": [
      "catalog"
     ]

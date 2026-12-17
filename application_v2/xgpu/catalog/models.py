@@ -13,7 +13,7 @@ object never has to move files:
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from xgpu.db import Base
@@ -61,6 +61,25 @@ class AiModel(Base):
 
     def assign_path(self) -> None:
         self.path = f"{self.user_id}/ai_models/{self.id}/"
+
+
+class AiModelPull(Base):
+    """Tracks an import of a Hugging Face Hub repository snapshot into an ``AiModel`` prefix."""
+
+    __tablename__ = "ai_model_pulls"
+    id = Column(String(36), primary_key=True)
+    model_id = Column(Integer, ForeignKey("ai_models.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    repo_id = Column(String(255), nullable=False)
+    revision = Column(String(128), nullable=False, default="main")
+    status = Column(String(32), nullable=False, default="PENDING", index=True)
+    files_total = Column(Integer, nullable=False, default=0)
+    files_done = Column(Integer, nullable=False, default=0)
+    bytes_downloaded = Column(BigInteger, nullable=False, default=0)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    model = relationship("AiModel")
 
 
 class ThreeDRender(Base):

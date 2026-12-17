@@ -81,6 +81,51 @@ class AiModelResponseSchema(BaseModel):
     model_config = _ORM
 
 
+class HuggingFacePullCreateSchema(BaseModel):
+    repo_id: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Hugging Face model repository ID (e.g. 'Qwen/Qwen2.5-0.5B-Instruct' or 'sshleifer/tiny-gpt2')",
+    )
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    revision: str = Field(default="main", min_length=1, max_length=128)
+    is_public: bool = False
+    project_id: int | None = None
+    allow_patterns: list[str] = Field(default_factory=list, max_length=32)
+    ignore_patterns: list[str] = Field(default_factory=list, max_length=32)
+    hf_token: str | None = Field(
+        default=None,
+        max_length=512,
+        description="Optional Hugging Face access token for gated/private repos (never stored or logged)",
+    )
+    background: bool = Field(
+        default=True,
+        description="When true, stream files in the background and return immediately with a pollable pull ID",
+    )
+
+
+class AiModelPullResponseSchema(BaseModel):
+    id: str
+    model_id: int
+    user_id: int
+    repo_id: str
+    revision: str
+    status: str
+    files_total: int
+    files_done: int
+    bytes_downloaded: int
+    error: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+
+    model_config = _ORM
+
+
+class HuggingFacePullResponseSchema(BaseModel):
+    model: AiModelResponseSchema
+    pull: AiModelPullResponseSchema
+
+
 # --- renders ------------------------------------------------------------------------------------
 
 
