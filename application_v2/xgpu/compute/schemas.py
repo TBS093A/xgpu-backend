@@ -181,3 +181,16 @@ class NodeQuarantineRequestSchema(BaseModel):
 class NodeUnquarantineRequestSchema(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
     schedulable: bool = False
+
+
+class ServerVerificationRecordSchema(BaseModel):
+    """A verified or rejected attempt executed by a compute node, with the rejection reason."""
+
+    attempt_id: int
+    task_id: int
+    job_id: str
+    workload_type: str
+    status: str
+    verification: str
+    error: str | None = None
+    finished_at: datetime | None = None
