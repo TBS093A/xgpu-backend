@@ -134,32 +134,29 @@ def _sha256_file(path: str) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def _load_verified_manifest(resume_dir: str) -> dict | None:
-    manifest_path = os.path.join(resume_dir, "manifest.json")
-    if not os.path.isfile(manifest_path):
-        return None
-    try:
-        with open(manifest_path, encoding="utf-8") as handle:
-            manifest = json.load(handle)
-    except Exception:
-        return None
-    if manifest.get("status") != "COMMITTED" or not manifest.get("shards"):
-        return None
-    for shard in manifest["shards"]:
-        full = os.path.join(resume_dir, str(shard["path"]).lstrip("/"))
-        if not os.path.isfile(full):
-            return None
-        actual, _ = _sha256_file(full)
-        if actual != shard.get("sha256"):
-            return None
-    return manifest
-
-
 def discover_resume_checkpoint(resume_dir: str | None) -> tuple[str | None, int]:
     """Verify a downloaded committed checkpoint generation in ``resume_dir`` before resuming (T02 + T03)."""
     if not resume_dir or not os.path.isdir(resume_dir):
         return None, 0
-    manifest = _load_verified_manifest(resume_dir)
+
+    def _verified_manifest() -> dict | None:
+        manifest_path = os.path.join(resume_dir, "manifest.json")
+        if not os.path.isfile(manifest_path):
+            return None
+        try:
+            with open(manifest_path, encoding="utf-8") as handle:
+                parsed = json.load(handle)
+        except Exception:
+            return None
+        if parsed.get("status") != "COMMITTED" or not parsed.get("shards"):
+            return None
+        for shard in parsed["shards"]:
+            full = os.path.join(resume_dir, str(shard["path"]).lstrip("/"))
+            if not os.path.isfile(full) or _sha256_file(full)[0] != shard.get("sha256"):
+                return None
+        return parsed
+
+    manifest = _verified_manifest()
     if manifest is None:
         return None, 0
     ckpt_dirs = sorted(
