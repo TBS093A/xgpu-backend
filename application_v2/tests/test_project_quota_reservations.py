@@ -50,7 +50,7 @@ def unlimited_projects(api):
 
 @pytest.fixture
 def projects(db, unlimited_projects):
-    """Projects with a quota at its default limits."""
+    """Projects with a quota that limits nothing yet."""
 
     def make(slug: str) -> int:
         project_id = unlimited_projects(slug)
@@ -100,7 +100,7 @@ def test_a_project_without_a_quota_is_not_limited(db, unlimited_projects):
     assert db.query(ProjectQuotaReservation).filter_by(job_id="j1").count() == 0
 
 
-def test_setting_one_limit_creates_the_quota_with_defaults_for_the_rest(db, unlimited_projects):
+def test_setting_one_limit_creates_the_quota_with_the_rest_empty(db, unlimited_projects):
     project = unlimited_projects("training")
 
     update_project_quota(db, project_id=project, max_gpus=2)
@@ -112,10 +112,10 @@ def test_setting_one_limit_creates_the_quota_with_defaults_for_the_rest(db, unli
     quota = db.get(ProjectResourceQuota, project)
     assert (quota.max_gpus, quota.max_cpu_cores, quota.max_ram_mb, quota.max_concurrent_jobs, quota.max_gpu_hours) == (
         2,
-        64.0,
-        262144,
-        16,
-        1000.0,
+        None,
+        None,
+        None,
+        None,
     )
     assert (quota.used_gpu_hours, quota.guaranteed_min_gpus) == (0.0, 0)
     assert quota.limit_reduction_policy is LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW
@@ -303,7 +303,7 @@ def test_changing_one_limit_keeps_the_others(db, project):
 
     quota, _ = update_project_quota(db, project_id=project, max_ram_mb=100)
 
-    assert (quota.max_gpus, quota.guaranteed_min_gpus, quota.max_ram_mb, quota.max_cpu_cores) == (3, 1, 100, 64.0)
+    assert (quota.max_gpus, quota.guaranteed_min_gpus, quota.max_ram_mb, quota.max_cpu_cores) == (3, 1, 100, None)
     assert quota.limit_reduction_policy is LimitReductionPolicy.ALLOW_EXISTING_BLOCK_NEW
     assert quota.updated_at > stamp
 
