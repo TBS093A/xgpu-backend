@@ -41,6 +41,9 @@ class Storage(Protocol):
     def put_bytes(self, key: str, data: bytes) -> str | None:
         """Write a small object (e.g. manifest JSON) and return its version/etag if supported."""
 
+    def put_stream(self, key: str, stream, length: int = -1) -> str | None:
+        """Stream a potentially large object into storage without buffering it in memory."""
+
     def copy(self, src_key: str, dst_key: str) -> str | None:
         """Server-side copy ``src_key`` -> ``dst_key`` (for immutable publishing); returns version/etag."""
 
@@ -73,6 +76,9 @@ class FakeStorage:
     def put_bytes(self, key: str, data: bytes) -> str | None:
         self.put(key, data)
         return f"v{self.versions[key]}"
+
+    def put_stream(self, key: str, stream, length: int = -1) -> str | None:
+        return self.put_bytes(key, stream.read())
 
     def copy(self, src_key: str, dst_key: str) -> str | None:
         if src_key not in self.objects:
@@ -192,6 +198,14 @@ class MinioStorage:
         import io
 
         result = self._client.put_object(self._bucket, key, io.BytesIO(data), length=len(data))
+        return getattr(result, "version_id", None) or getattr(result, "etag", None)
+
+    def put_stream(self, key: str, stream, length: int = -1) -> str | None:
+        part_size = 10 * 1024 * 1024  # 10 MiB multipart streaming for multi-GB model weights
+        kwargs = {"length": length} if length >= 0 else {"length": -1, "part_size": part_size}
+        if length > part_size:
+            kwargs["part_size"] = part_size
+        result = self._client.put_object(self._bucket, key, stream, **kwargs)
         return getattr(result, "version_id", None) or getattr(result, "etag", None)
 
     def copy(self, src_key: str, dst_key: str) -> str | None:

@@ -5,21 +5,31 @@ files are moved by clients and agents through presigned URLs from the ``Storage`
 through the backend.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from xgpu.auth.deps import require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable, load_removable
 from xgpu.authz.policy import AI_MODELS, DATASETS, RENDERS, THREE_D_MODELS, SharedResource, can_edit, visible
+from xgpu.catalog.huggingface import (
+    HttpHuggingFaceClient,
+    HuggingFaceClient,
+    get_huggingface_pull,
+    list_model_pulls,
+    start_huggingface_pull,
+)
 from xgpu.catalog.models import AiModel, Dataset, ThreeDModel
 from xgpu.catalog.schemas import (
     AiModelCreateSchema,
+    AiModelPullResponseSchema,
     AiModelResponseSchema,
     AiModelUpdateSchema,
     DatasetCreateSchema,
     DatasetResponseSchema,
     DatasetUpdateSchema,
+    HuggingFacePullCreateSchema,
+    HuggingFacePullResponseSchema,
     StoredFile,
     ThreeDModelCreateSchema,
     ThreeDModelResponseSchema,
@@ -245,6 +255,12 @@ def delete_render(
 # --- AI models ----------------------------------------------------------------------------------
 
 
+def get_hf_client(request: Request) -> HuggingFaceClient:
+    """Return the configured Hugging Face adapter (overrideable in tests via ``app.state.hf_client``)."""
+    client = getattr(request.app.state, "hf_client", None)
+    return client if client is not None else HttpHuggingFaceClient()
+
+
 def _ai_model(model: AiModel, principal: Principal, storage: Storage, db: Session) -> AiModelResponseSchema:
     data = AiModelResponseSchema.model_validate(model)
     data.files = _files(storage, model.storage_prefix)
@@ -261,6 +277,56 @@ def get_ai_models(
     db: Session = Depends(get_db),
 ):
     return _list(db, principal, AI_MODELS, params, AiModelResponseSchema, project_id=project_id)
+
+
+@router.post("/ai/models/pull-huggingface", response_model=HuggingFacePullResponseSchema)
+def pull_ai_model_from_huggingface(
+    data: HuggingFacePullCreateSchema,
+    principal: Principal = Depends(require_principal("models:write")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+    hf_client: HuggingFaceClient = Depends(get_hf_client),
+):
+    """Create an AI model and pull a Hugging Face Hub repository directly into object storage."""
+    model, pull = start_huggingface_pull(
+        db,
+        principal,
+        storage,
+        repo_id=data.repo_id,
+        name=data.name,
+        revision=data.revision,
+        is_public=data.is_public,
+        project_id=data.project_id,
+        allow_patterns=data.allow_patterns or None,
+        ignore_patterns=data.ignore_patterns or None,
+        hf_token=data.hf_token,
+        background=data.background,
+        hf_client=hf_client,
+    )
+    return HuggingFacePullResponseSchema(
+        model=_ai_model(model, principal, storage, db),
+        pull=AiModelPullResponseSchema.model_validate(pull),
+    )
+
+
+@router.get("/ai/models/pulls/{pull_id}", response_model=AiModelPullResponseSchema)
+def get_ai_model_pull(
+    pull_id: str,
+    principal: Principal = Depends(require_principal("models:read")),
+    db: Session = Depends(get_db),
+):
+    """Poll status and download progress for a Hugging Face model pull."""
+    return AiModelPullResponseSchema.model_validate(get_huggingface_pull(db, principal, pull_id))
+
+
+@router.get("/ai/models/{model_id}/pulls", response_model=list[AiModelPullResponseSchema])
+def get_ai_model_pulls(
+    model_id: int,
+    principal: Principal = Depends(require_principal("models:read")),
+    db: Session = Depends(get_db),
+):
+    """List recent Hugging Face Hub pulls for an AI model."""
+    return [AiModelPullResponseSchema.model_validate(p) for p in list_model_pulls(db, principal, model_id)]
 
 
 @router.get("/ai/models/{model_id}", response_model=AiModelResponseSchema)
