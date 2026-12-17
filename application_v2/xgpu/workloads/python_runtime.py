@@ -15,6 +15,14 @@ from xgpu.config import get_settings
 from xgpu.workloads.base import WorkloadError
 
 TORCH_VERSION = "2.5.1"  # the base of images/inference; its CUDA wheels still cover Maxwell (sm_50)
+AI_WORKLOAD_CAPABILITIES: tuple[str, ...] = (
+    "batch-inference",
+    "inference-server",
+    "image-generation",
+    "lora-finetune",
+    "pytorch-ddp",
+    "diloco",
+)
 AI_PACKAGES: tuple[str, ...] = (
     "transformers==4.46.3",
     "tokenizers==0.20.3",

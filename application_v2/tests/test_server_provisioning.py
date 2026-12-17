@@ -6,7 +6,7 @@ from __future__ import annotations
 def test_server_provisioning_end_to_end_rest_heartbeat_and_events(api):
     alice = api.user("alice")
     bob = api.user("bob")
-    node = api.server(alice, capabilities=("lora-finetune", "diloco"))
+    node = api.server(alice, capabilities=("batch-inference",))
 
     # Other user cannot provision Alice's node
     denied = api.client.post(
@@ -72,6 +72,11 @@ def test_server_provisioning_end_to_end_rest_heartbeat_and_events(api):
     assert body["status"] == "SUCCEEDED"
     assert "venv ready" in body["log_tail"]
     assert body["result"]["venv_key"] == "py3.11-test"
+    for cap in ("batch-inference", "inference-server", "image-generation", "lora-finetune", "pytorch-ddp", "diloco"):
+        assert cap in body["result"]["enabled_capabilities"]
+    srv = api.client.get(f"/servers/{node['id']}", headers=alice).json()
+    for cap in ("batch-inference", "inference-server", "image-generation", "lora-finetune", "pytorch-ddp", "diloco"):
+        assert cap in srv["capabilities"]
     assert api.client.get(f"/servers/provisions/{prov['id']}", headers=bob).status_code == 403
 
     history = api.client.get(f"/servers/{node['id']}/provisions", headers=alice)
