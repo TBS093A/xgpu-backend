@@ -23,7 +23,7 @@ from xgpu.jobs import service
 from xgpu.jobs.domain import ATTEMPT_ACTIVE, AttemptStatus
 from xgpu.jobs.models import Attempt, Job, Task, TaskGroup
 from xgpu.scheduling.placement import Candidate
-from xgpu.scheduling.resources import ResourceRequest
+from xgpu.scheduling.resources import ResourceCapacity, ResourceRequest
 from xgpu.workloads.base import get_workload
 
 
@@ -61,6 +61,13 @@ class Victim:
         return (self.priority, self.gang, self.checkpoint_cost, -self.started_at.timestamp())
 
 
+def _freed(victim: Victim, slots: int, capacity: ResourceCapacity | None) -> tuple[int, ResourceCapacity | None]:
+    """The slots and capacity once the victim's attempt has stopped."""
+    if capacity is not None:
+        capacity = capacity.release(cpu_cores=victim.cpu_cores, ram_mb=victim.ram_mb, gpu_uuids=victim.gpu_uuids)
+    return slots + 1, capacity
+
+
 def may_evict(victim: Victim, candidate: Candidate, *, user_id: int, priority: int) -> bool:
     return candidate.owner_id == user_id or priority > victim.priority
 
@@ -90,9 +97,8 @@ class Evictions:
         )
         for attempt, priority, size, workload_type in rows:
             started = attempt.started_at or attempt.assigned_at
-            grace = 0
-            try:
-                grace = int(getattr(get_workload(workload_type), "checkpoint_grace_seconds", 0) or 0)
+            try:  # every workload has a grace (base.Workload); one no longer installed has none
+                grace = int(get_workload(workload_type).checkpoint_grace_seconds or 0)
             except Exception:
                 grace = 0
             self.by_server[attempt.server_id].append(
@@ -146,19 +152,24 @@ class Evictions:
         ``CHECKPOINT_REQUESTED`` without releasing its ``DeviceLease`` yet and sets
         ``waiting_for_checkpoint=True`` so the new attempt waits until checkpoint completion or
         fence expiry.
+
+        A guest saving its checkpoint (asked now or earlier) counts as room to come: no other guest
+        is stopped for the slot and resources it will free.
         """
         preempted_now = 0
         checkpoint_requested = 0
         waiting = False
         for candidate in chosen:
             victims = sorted(self._evictable(candidate, user_id=user_id, priority=priority), key=Victim.sort_key)
+            # The room once the checkpoints asked for are saved; candidate holds the room now.
+            slots, capacity = candidate.free_slots, candidate.capacity
             while victims and (
-                candidate.free_slots <= 0
-                or (req is not None and candidate.capacity is not None and not candidate.capacity.fits(req))
+                slots <= 0 or (req is not None and capacity is not None and not capacity.fits(req))
             ):
                 victim = victims.pop(0)
                 if victim.attempt.status == AttemptStatus.CHECKPOINT_REQUESTED:
                     waiting = True
+                    slots, capacity = _freed(victim, slots, capacity)
                     continue
                 if victim.attempt.status not in ATTEMPT_ACTIVE:
                     self.by_server[candidate.server_id].remove(victim)
@@ -174,17 +185,16 @@ class Evictions:
                     if outcome == "checkpoint_requested":
                         checkpoint_requested += 1
                     waiting = True
-                    # Do NOT release slots/capacity yet: DeviceLease stays fenced until CHECKPOINT_SAVED or deadline!
+                    # Do NOT release the candidate's slot/capacity yet: the DeviceLease stays fenced
+                    # until CHECKPOINT_SAVED or the deadline. It is room to come, though.
+                    slots, capacity = _freed(victim, slots, capacity)
                     continue
                 self.by_server[candidate.server_id].remove(victim)
                 service.preempt_attempt(self.db, victim.attempt, now, reason)
                 preempted_now += 1
-                candidate.free_slots += 1
                 candidate.active -= 1
-                if candidate.capacity is not None:
-                    candidate.capacity = candidate.capacity.release(
-                        cpu_cores=victim.cpu_cores, ram_mb=victim.ram_mb, gpu_uuids=victim.gpu_uuids
-                    )
+                candidate.free_slots, candidate.capacity = _freed(victim, candidate.free_slots, candidate.capacity)
+                slots, capacity = _freed(victim, slots, capacity)
         return PreemptionOutcome(
             preempted_now=preempted_now,
             checkpoint_requested=checkpoint_requested,
