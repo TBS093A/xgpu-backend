@@ -26,6 +26,8 @@ AI_PACKAGES: tuple[str, ...] = (
     "pillow==11.0.0",
     "peft==0.13.2",
     "bitsandbytes==0.44.1",
+    "datasets==3.1.0",
+    "trl==0.12.1",
 )
 
 

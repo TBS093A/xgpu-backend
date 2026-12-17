@@ -129,16 +129,22 @@ class Settings:
     preemption: bool = field(default_factory=lambda: bool(_bool("XGPU_PREEMPTION", True)))
     token_cleanup_interval_seconds: int = field(default_factory=lambda: _int("XGPU_TOKEN_CLEANUP_INTERVAL", 3 * 3600))
 
-    blender_image: str = field(default_factory=lambda: os.getenv("XGPU_BLENDER_IMAGE", "linuxserver/blender:4.2.3"))
+    blender_image: str = field(
+        default_factory=lambda: os.getenv("XGPU_BLENDER_IMAGE", "ghcr.io/tbs093a/xgpu-blender:4.2.23")
+    )
     # headless wgpu turntable renderer of glTF models (xgpu-agent images/gltf-preview)
     gltf_preview_image: str = field(
-        default_factory=lambda: os.getenv("XGPU_GLTF_PREVIEW_IMAGE", "xgpu-gltf-preview:0.1.0")
+        default_factory=lambda: os.getenv("XGPU_GLTF_PREVIEW_IMAGE", "ghcr.io/tbs093a/xgpu-gltf-preview:0.1.0")
     )
     # ffmpeg with no entrypoint (the command starts with "ffmpeg"); xgpu-agent images/ffmpeg
-    ffmpeg_image: str = field(default_factory=lambda: os.getenv("XGPU_FFMPEG_IMAGE", "xgpu-ffmpeg:6.1"))
-    # Python with torch, transformers, Pillow and ffmpeg; the command starts with "python"
-    # (xgpu-agent images/inference)
-    inference_image: str = field(default_factory=lambda: os.getenv("XGPU_INFERENCE_IMAGE", "xgpu-inference:3"))
+    ffmpeg_image: str = field(
+        default_factory=lambda: os.getenv("XGPU_FFMPEG_IMAGE", "ghcr.io/tbs093a/xgpu-ffmpeg:6.1")
+    )
+    # Python with torch, transformers, diffusers, peft, trl, Pillow and ffmpeg; the command starts
+    # with "python" (xgpu-agent images/inference)
+    inference_image: str = field(
+        default_factory=lambda: os.getenv("XGPU_INFERENCE_IMAGE", "ghcr.io/tbs093a/xgpu-inference:4")
+    )
     # Python versions an AI job may ask a native node (no Docker) for; the first is the default.
     # The node's agent builds a venv per version with uv (xgpu.workloads.python_runtime).
     python_versions: tuple[str, ...] = field(
@@ -152,12 +158,12 @@ class Settings:
     image_admission: str = field(default_factory=lambda: (os.getenv("XGPU_IMAGE_ADMISSION") or "off").strip().lower())
     # GitHub Actions runner of the ci-runner workload (its entrypoint: /home/runner/run.sh)
     ci_runner_image: str = field(
-        default_factory=lambda: os.getenv("XGPU_CI_RUNNER_IMAGE", "ghcr.io/actions/actions-runner:latest")
+        default_factory=lambda: os.getenv("XGPU_CI_RUNNER_IMAGE", "ghcr.io/actions/actions-runner:2.321.0")
     )
     # photogrammetry: COLMAP (points, mesh) and nerfstudio (Gaussian splats)
-    colmap_image: str = field(default_factory=lambda: os.getenv("XGPU_COLMAP_IMAGE", "colmap/colmap:latest"))
+    colmap_image: str = field(default_factory=lambda: os.getenv("XGPU_COLMAP_IMAGE", "colmap/colmap:3.11"))
     splat_image: str = field(
-        default_factory=lambda: os.getenv("XGPU_SPLAT_IMAGE", "ghcr.io/nerfstudio-project/nerfstudio:latest")
+        default_factory=lambda: os.getenv("XGPU_SPLAT_IMAGE", "ghcr.io/nerfstudio-project/nerfstudio:1.1.5")
     )
 
     @property

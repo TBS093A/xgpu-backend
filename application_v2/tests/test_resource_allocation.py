@@ -22,7 +22,7 @@ def _submit_ddp(api, headers, code_dataset_id: int, **extra) -> dict:
 
 
 def _submit_batch(api, headers, **extra) -> dict:
-    params = {"image": "xgpu-inference:3", "command": ["python", "-c", "print(1)"], **extra}
+    params = {"image": "ghcr.io/tbs093a/xgpu-inference:4", "command": ["python", "-c", "print(1)"], **extra}
     resp = api.client.post("/jobs", json={"workload_type": "container-batch", "params": params}, headers=headers)
     assert resp.status_code == 201, resp.text
     return resp.json()

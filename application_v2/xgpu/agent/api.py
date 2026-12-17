@@ -31,7 +31,7 @@ from xgpu.jobs.models import Attempt, Task
 from xgpu.scheduling.node_queue import node_work
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
-from xgpu.workloads.base import AssignmentContext, get_workload
+from xgpu.workloads.base import AssignmentContext, WorkloadError, get_workload
 
 router = APIRouter(prefix="/agent/v1", tags=["agent"])
 
@@ -196,6 +196,34 @@ def _assignment_payload(db: Session, attempt: Attempt, storage: Storage) -> dict
     return payload
 
 
+def _collect_pending_assignments(
+    db: Session,
+    server: Server,
+    storage: Storage,
+    running_ids: set[int],
+    now: datetime,
+    lease_until: datetime,
+) -> list[dict]:
+    pending = (
+        db.query(Attempt)
+        .filter(Attempt.server_id == server.id, Attempt.status == AttemptStatus.ASSIGNED)
+        .order_by(Attempt.id)
+        .all()
+    )
+    assignments: list[dict] = []
+    for attempt in pending:
+        if attempt.id in running_ids:
+            continue
+        attempt.lease_expires_at = lease_until
+        try:
+            assignments.append(_assignment_payload(db, attempt, storage))
+        except ImageAdmissionDenied as exc:  # SEC08: never hand the node an unadmitted image
+            service.fail_attempt(db, storage, attempt, now, f"admission denied: {exc}")
+        except WorkloadError as exc:  # isolate a broken assignment so the node's heartbeat still succeeds
+            service.fail_attempt(db, storage, attempt, now, f"assignment build failed: {exc}")
+    return assignments
+
+
 @router.post("/heartbeat")
 def heartbeat(
     data: HeartbeatSchema,
@@ -254,21 +282,7 @@ def heartbeat(
                     }
                 )
 
-    pending = (
-        db.query(Attempt)
-        .filter(Attempt.server_id == server.id, Attempt.status == AttemptStatus.ASSIGNED)
-        .order_by(Attempt.id)
-        .all()
-    )
-    assignments = []
-    for attempt in pending:
-        if attempt.id in running_ids:
-            continue
-        attempt.lease_expires_at = lease_until
-        try:
-            assignments.append(_assignment_payload(db, attempt, storage))
-        except ImageAdmissionDenied as exc:  # SEC08: never hand the node an unadmitted image
-            service.fail_attempt(db, storage, attempt, now, f"admission denied: {exc}")
+    assignments = _collect_pending_assignments(db, server, storage, running_ids, now, lease_until)
     db.commit()
     return {
         "assignments": assignments,
