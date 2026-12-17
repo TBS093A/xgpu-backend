@@ -31,7 +31,7 @@ from xgpu.jobs.models import Attempt, Task
 from xgpu.scheduling.node_queue import node_work
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
-from xgpu.workloads.base import AssignmentContext, get_workload
+from xgpu.workloads.base import AssignmentContext, WorkloadError, get_workload
 
 router = APIRouter(prefix="/agent/v1", tags=["agent"])
 
@@ -269,6 +269,8 @@ def heartbeat(
             assignments.append(_assignment_payload(db, attempt, storage))
         except ImageAdmissionDenied as exc:  # SEC08: never hand the node an unadmitted image
             service.fail_attempt(db, storage, attempt, now, f"admission denied: {exc}")
+        except WorkloadError as exc:  # isolate a broken assignment so the node's heartbeat still succeeds
+            service.fail_attempt(db, storage, attempt, now, f"assignment build failed: {exc}")
     db.commit()
     return {
         "assignments": assignments,

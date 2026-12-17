@@ -61,7 +61,7 @@ services:
     restart: unless-stopped
 
   backend:
-    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.59.0}
+    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.63.0}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -86,15 +86,15 @@ services:
       XGPU_SUPER_ADMIN_USERNAME: ${XGPU_ADMIN_USERNAME:-admin}
       XGPU_SUPER_ADMIN_PASSWORD: ${XGPU_ADMIN_PASSWORD:?set XGPU_ADMIN_PASSWORD in .env}
       XGPU_SUPER_ADMIN_EMAIL: ${XGPU_ADMIN_EMAIL:-admin@example.com}
-      # images the nodes run for each workload (built on the node or pulled from a registry)
-      XGPU_BLENDER_IMAGE: ${XGPU_BLENDER_IMAGE:-xgpu-blender:4.2.23}
-      XGPU_GLTF_PREVIEW_IMAGE: ${XGPU_GLTF_PREVIEW_IMAGE:-xgpu-gltf-preview:0.1.0}
-      XGPU_FFMPEG_IMAGE: ${XGPU_FFMPEG_IMAGE:-xgpu-ffmpeg:6.1}
-      XGPU_INFERENCE_IMAGE: ${XGPU_INFERENCE_IMAGE:-xgpu-inference:3}
+      # images the nodes run for each workload (published to GHCR by TBS093A/xgpu-agent)
+      XGPU_BLENDER_IMAGE: ${XGPU_BLENDER_IMAGE:-ghcr.io/tbs093a/xgpu-blender:4.2.23}
+      XGPU_GLTF_PREVIEW_IMAGE: ${XGPU_GLTF_PREVIEW_IMAGE:-ghcr.io/tbs093a/xgpu-gltf-preview:0.1.0}
+      XGPU_FFMPEG_IMAGE: ${XGPU_FFMPEG_IMAGE:-ghcr.io/tbs093a/xgpu-ffmpeg:6.1}
+      XGPU_INFERENCE_IMAGE: ${XGPU_INFERENCE_IMAGE:-ghcr.io/tbs093a/xgpu-inference:4}
       XGPU_CONTAINER_IMAGES: ${XGPU_CONTAINER_IMAGES:-}
-      XGPU_CI_RUNNER_IMAGE: ${XGPU_CI_RUNNER_IMAGE:-ghcr.io/actions/actions-runner:latest}
-      XGPU_COLMAP_IMAGE: ${XGPU_COLMAP_IMAGE:-colmap/colmap:latest}
-      XGPU_SPLAT_IMAGE: ${XGPU_SPLAT_IMAGE:-ghcr.io/nerfstudio-project/nerfstudio:latest}
+      XGPU_CI_RUNNER_IMAGE: ${XGPU_CI_RUNNER_IMAGE:-ghcr.io/actions/actions-runner:2.321.0}
+      XGPU_COLMAP_IMAGE: ${XGPU_COLMAP_IMAGE:-colmap/colmap:3.11}
+      XGPU_SPLAT_IMAGE: ${XGPU_SPLAT_IMAGE:-ghcr.io/nerfstudio-project/nerfstudio:1.1.5}
       # credits, quotas and priorities (see README)
       XGPU_BILLING: ${XGPU_BILLING:-false}
       XGPU_CREDITS_PER_GPU_HOUR: ${XGPU_CREDITS_PER_GPU_HOUR:-1.0}
@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.23.2}
+    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.25.0}
     depends_on: [backend]
     environment:
       XGPU_BACKEND_UPSTREAM: http://backend:9090
@@ -127,7 +127,7 @@ services:
   # Install each in the UI (Plugins -> Available on GitHub) with its service URL, e.g.
   # http://xgpu-plugin-infra:8000.
   xgpu-plugin-infra:
-    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-0.12.3}
+    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-0.13.0}
     profiles: [plugins]
     environment:
       <<: *plugin-env
