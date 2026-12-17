@@ -12,6 +12,7 @@ from xgpu.workloads import (  # noqa: F401, I001 - registration order
     image_generation,
     lora_finetune,
     pytorch_ddp,
+    diloco,
     container_batch,
     ci_runner,
     photogrammetry,

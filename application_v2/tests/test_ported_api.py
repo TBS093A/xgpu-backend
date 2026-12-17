@@ -123,6 +123,7 @@ def test_metrics_and_openapi(api):
         "image-generation",
         "lora-finetune",
         "pytorch-ddp",
+        "diloco",
         "container-batch",
         "ci-runner",
         "photogrammetry",
