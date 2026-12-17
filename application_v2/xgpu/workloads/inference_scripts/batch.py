@@ -27,6 +27,8 @@ PIPELINES = {
     "ocr": "image-to-text",
     "caption": "image-to-text",
     "classification": "image-classification",
+    "text-classification": "text-classification",
+    "llm-generate": "text-generation",
 }
 
 
@@ -40,9 +42,12 @@ def device():
 
 def load_input(item):
     task = args["task"]
-    if task == "embeddings":
+    if task in ("embeddings", "text-classification", "llm-generate"):
         with open(item["path"], encoding="utf-8", errors="replace") as handle:
-            return handle.read(args["max_chars"])
+            text = handle.read(args["max_chars"])
+        if task == "llm-generate" and args.get("system_prompt"):
+            return f"{args['system_prompt'].strip()}\n\n{text}"
+        return text
     if task == "transcription":
         return item["path"]  # decoded by ffmpeg inside the pipeline
     from PIL import Image
@@ -65,24 +70,69 @@ def result(output):
         return {"text": output["text"].strip()}
     if task in ("ocr", "caption"):
         return {"text": output[0]["generated_text"].strip()}
-    return {"labels": [{"label": o["label"], "score": round(float(o["score"]), 6)} for o in output]}
+    if task == "llm-generate":
+        item = output[0] if isinstance(output, list) else output
+        return {"text": str(item.get("generated_text", "")).strip()}
+    rows = output if isinstance(output, list) else [output]
+    return {"labels": [{"label": o["label"], "score": round(float(o["score"]), 6)} for o in rows]}
+
+
+def _run_llm_vllm(items, out):
+    from vllm import LLM, SamplingParams
+
+    llm = LLM(model=args["model"])
+    sampling = SamplingParams(
+        max_tokens=int(args.get("max_new_tokens", 256)),
+        temperature=float(args.get("temperature", 0.0)),
+        top_p=float(args.get("top_p", 0.95)),
+    )
+    for first in range(0, len(items), args["batch_size"]):
+        batch = items[first : first + args["batch_size"]]
+        prompts = [load_input(item) for item in batch]
+        outputs = llm.generate(prompts, sampling)
+        for item, output in zip(batch, outputs):
+            text = output.outputs[0].text.strip() if output.outputs else ""
+            record = {"index": item["index"], "file": item["name"], "text": text, "engine": "vllm"}
+            out.write(json.dumps(record, ensure_ascii=False) + "\n")
+            print(f"Item:{item['index']}", flush=True)
 
 
 def main():
     torch.manual_seed(0)
     task = args["task"]
+    os.makedirs(os.path.dirname(args["out"]), exist_ok=True)
+
+    if task == "llm-generate" and args.get("use_vllm", True) and args["device"] == "CUDA":
+        try:
+            with open(args["out"], "w", encoding="utf-8") as out:
+                _run_llm_vllm(args["items"], out)
+            return
+        except ImportError:
+            pass  # fall back to transformers text-generation pipeline
+
     options = {}
     if task == "transcription":
         options["chunk_length_s"] = 30
-    if task == "classification":
+    if task in ("classification", "text-classification"):
         options["top_k"] = args["top_k"]
     pipe = pipeline(PIPELINES[task], model=args["model"], device=device(), **options)
     tokenizer = getattr(pipe, "tokenizer", None)
     if tokenizer is not None and tokenizer.pad_token is None and tokenizer.eos_token is not None:
         tokenizer.pad_token = tokenizer.eos_token  # GPT-2 style decoders: batching needs padding
-    call = {"truncation": True} if task == "embeddings" else {}
+    call = {}
+    if task in ("embeddings", "text-classification"):
+        call["truncation"] = True
+    elif task == "llm-generate":
+        temp = float(args.get("temperature", 0.0))
+        call = {
+            "max_new_tokens": int(args.get("max_new_tokens", 256)),
+            "do_sample": temp > 0.0,
+            "return_full_text": False,
+        }
+        if temp > 0.0:
+            call["temperature"] = temp
+            call["top_p"] = float(args.get("top_p", 0.95))
 
-    os.makedirs(os.path.dirname(args["out"]), exist_ok=True)
     with open(args["out"], "w", encoding="utf-8") as out:
         items = args["items"]
         for first in range(0, len(items), args["batch_size"]):

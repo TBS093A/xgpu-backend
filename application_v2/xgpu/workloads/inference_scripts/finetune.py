@@ -46,32 +46,65 @@ def device():
     return "cpu"
 
 
-def example_text(example):
+def _format_messages(messages, tokenizer):
+    if args.get("apply_chat_template", True) and tokenizer is not None and getattr(tokenizer, "chat_template", None):
+        try:
+            return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+        except Exception:
+            pass
+    return "\n".join(f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages if isinstance(m, dict))
+
+
+def example_text(example, tokenizer=None):
     if isinstance(example, str):
         return example
     if isinstance(example, dict):
+        if isinstance(example.get("messages"), list):
+            return _format_messages(example["messages"], tokenizer)
         if isinstance(example.get("text"), str):
             return example["text"]
         if isinstance(example.get("prompt"), str) and isinstance(example.get("completion"), str):
             return example["prompt"] + example["completion"]
+        if isinstance(example.get("prompt"), str) and isinstance(example.get("chosen"), str):
+            return example["prompt"] + example["chosen"]
     return None
 
 
-def examples():
-    texts = []
+def _raw_records():
+    records = []
     for path in sorted(os.path.join(args["items"], name) for name in os.listdir(args["items"])):
         with open(path, encoding="utf-8", errors="replace") as handle:
             if path.endswith(".jsonl"):
-                texts += [example_text(json.loads(line)) for line in handle if line.strip()]
+                records += [json.loads(line) for line in handle if line.strip()]
             elif path.endswith(".json"):
                 data = json.load(handle)
-                texts += [example_text(item) for item in (data if isinstance(data, list) else [data])]
+                records += data if isinstance(data, list) else [data]
             else:
-                texts.append(handle.read())
+                records.append(handle.read())
+    return records
+
+
+def examples(tokenizer=None):
+    texts = [example_text(rec, tokenizer=tokenizer) for rec in _raw_records()]
     texts = [text for text in texts if text and text.strip()]
     if not texts:
-        sys.exit("no training examples: use .txt, .jsonl ({text} or {prompt, completion}) or .json files")
+        sys.exit("no training examples: use .txt, .jsonl ({text}, {prompt, completion}, or {messages}) or .json files")
     return texts
+
+
+def preference_examples():
+    pairs = []
+    for rec in _raw_records():
+        if (
+            isinstance(rec, dict)
+            and isinstance(rec.get("prompt"), str)
+            and isinstance(rec.get("chosen"), str)
+            and isinstance(rec.get("rejected"), str)
+        ):
+            pairs.append({"prompt": rec["prompt"], "chosen": rec["chosen"], "rejected": rec["rejected"]})
+    if not pairs:
+        sys.exit("no DPO examples: use .jsonl or .json records with {prompt, chosen, rejected}")
+    return pairs
 
 
 def _sha256_file(path: str) -> tuple[str, int]:
@@ -226,8 +259,17 @@ def main():
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    texts = examples()
-    random.shuffle(texts)
+    objective = args.get("objective", "sft")
+    if objective == "dpo":
+        raw_pairs = preference_examples()
+        random.shuffle(raw_pairs)
+        held_out = int(len(raw_pairs) * args["eval_fraction"])
+        eval_pairs, train_pairs = raw_pairs[:held_out], raw_pairs[held_out:]
+        texts = [p["prompt"] + p["chosen"] for p in raw_pairs]
+    else:
+        eval_pairs, train_pairs = [], []
+        texts = examples(tokenizer=tokenizer)
+        random.shuffle(texts)
     held_out = int(len(texts) * args["eval_fraction"])
     eval_texts, train_texts = texts[:held_out], texts[held_out:]
     encode = lambda batch: [tokenizer(text, truncation=True, max_length=args["max_length"]) for text in batch]  # noqa: E731
@@ -297,22 +339,62 @@ def main():
         train_kwargs["metric_for_best_model"] = keep_best_metric
         train_kwargs["greater_is_better"] = not str(keep_best_metric).endswith("loss")
 
-    trainer = Trainer(
-        model=model,
-        args=TrainingArguments(**train_kwargs),
-        train_dataset=train,
-        eval_dataset=evaluation,
-        data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
-        callbacks=[
-            Report(),
-            CheckpointCommitCallback(
-                checkpoints_root,
-                hf_staging_dir,
-                initial_generation=prior_gen,
-                keep_last=keep_last,
-            ),
-        ],
-    )
+    trainer = None
+    if objective == "dpo":
+        try:
+            from datasets import Dataset as HfDataset
+            from trl import DPOConfig, DPOTrainer
+
+            dpo_args = DPOConfig(
+                output_dir=hf_staging_dir,
+                beta=float(args.get("dpo_beta", 0.1)),
+                num_train_epochs=args["epochs"],
+                learning_rate=args["learning_rate"],
+                per_device_train_batch_size=args["batch_size"],
+                per_device_eval_batch_size=args["batch_size"],
+                gradient_accumulation_steps=args["gradient_accumulation"],
+                logging_steps=1,
+                report_to=[],
+                seed=args["seed"],
+                use_cpu=target == "cpu",
+                bf16=bf16,
+            )
+            trainer = DPOTrainer(
+                model=model,
+                args=dpo_args,
+                train_dataset=HfDataset.from_list(train_pairs),
+                eval_dataset=HfDataset.from_list(eval_pairs) if eval_pairs else None,
+                processing_class=tokenizer,
+                callbacks=[
+                    Report(),
+                    CheckpointCommitCallback(
+                        checkpoints_root,
+                        hf_staging_dir,
+                        initial_generation=prior_gen,
+                        keep_last=keep_last,
+                    ),
+                ],
+            )
+        except ImportError:
+            trainer = None
+
+    if trainer is None:
+        trainer = Trainer(
+            model=model,
+            args=TrainingArguments(**train_kwargs),
+            train_dataset=train,
+            eval_dataset=evaluation,
+            data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
+            callbacks=[
+                Report(),
+                CheckpointCommitCallback(
+                    checkpoints_root,
+                    hf_staging_dir,
+                    initial_generation=prior_gen,
+                    keep_last=keep_last,
+                ),
+            ],
+        )
     outcome = trainer.train(resume_from_checkpoint=resume_path)
     metrics = {
         "train_loss": outcome.training_loss,

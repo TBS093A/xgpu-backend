@@ -19,16 +19,20 @@ the result is not reproducible across GPUs bit for bit, and a re-run costs as mu
 
 from __future__ import annotations
 
+import enum
 from pathlib import Path
 
 from pydantic import Field
 
 from xgpu.catalog.models import AiModel, Dataset
-from xgpu.workloads.ai import AiModelParams, AiModelWorkload
+from xgpu.workloads.ai import AiDevice, AiModelParams, AiModelWorkload
 from xgpu.workloads.base import (
     WORK_IN,
     WORK_OUT,
+    Assignment,
+    AssignmentContext,
     GroupSpec,
+    Requirements,
     TaskSpec,
     WorkloadError,
     permille_progress,
@@ -48,8 +52,26 @@ from xgpu.workloads.outputs import METRICS_FILE, stored_metrics
 ITEMS_DIR = f"{WORK_IN}/items"
 TRAINING_FILES = frozenset({"txt", "md", "jsonl", "json"})
 
+
+class FinetuneObjective(str, enum.Enum):
+    SFT = "sft"
+    DPO = "dpo"
+
+
 class LoraFinetuneParams(AiModelParams):
-    dataset_id: int = Field(description="Sealed dataset of training texts (.txt, .md, .jsonl, .json)")
+    dataset_id: int = Field(
+        description="Sealed dataset of training texts (.txt, .md, .jsonl, .json: text, prompt/completion, messages, or DPO prompt/chosen/rejected)"
+    )
+    objective: FinetuneObjective = Field(
+        default=FinetuneObjective.SFT,
+        description="Training objective: sft (supervised fine-tuning) or dpo (Direct Preference Optimization)",
+    )
+    dpo_beta: float = Field(default=0.1, gt=0, le=10.0, description="DPO KL penalty beta (when objective=dpo)")
+    apply_chat_template: bool = Field(
+        default=True,
+        description="Format {messages: [{role, content}]} examples with the tokenizer's chat template when present",
+    )
+    gpus: int = Field(default=1, ge=1, le=8, description="GPUs per node (gpus > 1 launches torchrun DDP)")
     epochs: float = Field(default=1.0, gt=0, le=100)
     learning_rate: float = Field(default=2e-4, gt=0, le=1)
     batch_size: int = Field(default=4, ge=1, le=256)
@@ -92,24 +114,35 @@ class LoraFinetuneParams(AiModelParams):
             resume_from_latest=self.resume_from_checkpoint,
         )
 
+
 class LoraFinetune(AiModelWorkload):
     name = "lora-finetune"
     params_model = LoraFinetuneParams
     checkpoint_grace_seconds = 60
     description = (
-        "Fine-tune a language model of the AI catalog with LoRA on a dataset of texts. The adapter "
-        "(or the merged model) becomes a new AI model; its eval loss is the job result."
+        "Fine-tune a language model of the AI catalog with LoRA/QLoRA (SFT or DPO, chat templates, "
+        "single- or multi-GPU via torchrun). The adapter (or merged model) becomes a new AI model."
     )
     script = (Path(__file__).parent / "inference_scripts" / "finetune.py").read_text()
 
     def validate(self, db, user, raw_params):
         params: LoraFinetuneParams = super().validate(db, user, raw_params)
-        if params.load_in_4bit and params.device.value != "CUDA":
+        if params.gpus > 1 and params.device != AiDevice.CUDA:
+            raise WorkloadError("Multi-GPU LoRA (gpus > 1) requires device CUDA")
+        if params.load_in_4bit and params.device != AiDevice.CUDA:
             raise WorkloadError("load_in_4bit needs device CUDA")
         if params.load_in_4bit and params.merge:
             raise WorkloadError("A 4-bit base model cannot be merged: train without load_in_4bit to merge")
         readable_dataset(db, user, params.dataset_id)
         return params
+
+    def requirements(self, params: LoraFinetuneParams) -> Requirements:
+        gpu = params.device == AiDevice.CUDA
+        return Requirements(
+            gpu=gpu,
+            gpu_count=params.gpus if gpu else 0,
+            min_gpu_memory_mb=params.min_gpu_memory_mb,
+        )
 
     def resolve(self, db, params: LoraFinetuneParams, storage) -> dict:
         dataset = db.get(Dataset, params.dataset_id)
@@ -130,8 +163,12 @@ class LoraFinetune(AiModelWorkload):
             "out": WORK_OUT,
             "resume_dir": RESUME_DIR,
             "checkpoint_policy": policy.to_dict(),
+            "objective": params.objective.value,
             **params.model_dump(
                 include={
+                    "dpo_beta",
+                    "apply_chat_template",
+                    "gpus",
                     "epochs",
                     "learning_rate",
                     "batch_size",
@@ -152,6 +189,23 @@ class LoraFinetune(AiModelWorkload):
                 }
             ),
         }
+
+    def build_assignment(self, ctx: AssignmentContext) -> Assignment:
+        assignment = super().build_assignment(ctx)
+        params: LoraFinetuneParams = self.parse(ctx.job.params)
+        if params.gpus > 1:
+            inline_code = assignment.command[2]
+            assignment.command = [
+                "python",
+                "-c",
+                (
+                    "import os, subprocess, sys, tempfile; "
+                    "path = os.path.join(tempfile.gettempdir(), 'xgpu_lora_train.py'); "
+                    f"open(path, 'w', encoding='utf-8').write({inline_code!r}); "
+                    f"sys.exit(subprocess.call(['torchrun', '--standalone', '--nproc_per_node={params.gpus}', path]))"
+                ),
+            ]
+        return assignment
 
     def output_sync_dirs(self, params: LoraFinetuneParams) -> list[str]:
         return [CHECKPOINTS]
@@ -179,6 +233,8 @@ class LoraFinetune(AiModelWorkload):
             "path": prefix,
             "ai_model_id": model.id,
             "base_ai_model_id": params.ai_model_id,
+            "objective": params.objective.value,
+            "gpus": params.gpus,
             "merged": params.merge,
             "metrics": stored_metrics(storage, prefix + METRICS_FILE),
         }
