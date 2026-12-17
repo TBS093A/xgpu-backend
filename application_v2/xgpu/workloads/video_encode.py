@@ -153,9 +153,12 @@ class VideoEncode(Workload):
         return command + [f"{WORK_OUT}/{self.output_file(params)}"]
 
     def build_assignment(self, ctx: AssignmentContext) -> Assignment:
+        from xgpu.workloads.base import check_prefix
+
         params: VideoEncodeParams = self.parse(ctx.job.params)
         frames: list[str] = ctx.job.params["_frames"]
         frame_extension = extension(frames[0])
+        prefix = check_prefix(ctx.job, ctx.task) if ctx.task.is_check else self.output_prefix(ctx.job)
         return Assignment(
             image=get_settings().ffmpeg_image,
             command=self.build_command(params, frame_extension),
@@ -163,9 +166,22 @@ class VideoEncode(Workload):
                 {"url": ctx.storage.presign_get(key), "path": f"{WORK_IN}/frames/{index:06d}.{frame_extension}"}
                 for index, key in enumerate(frames, start=1)
             ],
-            outputs=upload_outputs(ctx.storage, self.output_prefix(ctx.job)),
+            outputs=upload_outputs(ctx.storage, prefix),
             progress=frame_progress(r"^frame=(\d+)", 1, len(frames)),
         )
+
+    def check_spec(self, params: VideoEncodeParams, spec: dict, rng) -> dict | None:
+        return {}
+
+    def compare(self, storage, job, task, check) -> str | None:
+        from xgpu.verification.video import compare_stored_videos
+        from xgpu.workloads.base import check_prefix
+        from xgpu.workloads.outputs import resolve_task_output_key
+
+        params: VideoEncodeParams = self.parse(job.params)
+        out_file = self.output_file(params)
+        original_key = resolve_task_output_key(storage, self.output_prefix(job), task, out_file)
+        return compare_stored_videos(storage, original_key, check_prefix(job, check) + out_file)
 
     def output_prefix(self, job) -> str:
         return job.params["_output_prefix"]  # the render's video/ folder, fixed at submission

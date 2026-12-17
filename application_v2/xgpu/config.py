@@ -87,8 +87,9 @@ class Settings:
     # "redis" (default) or "memory" (single process, tests)
     event_bus_backend: str = field(default_factory=lambda: os.getenv("XGPU_EVENT_BUS", "redis"))
 
-    # Durable telemetry storage ("sql" default, or "memory") + optional Loki/Tempo read backends
+    # Durable telemetry storage ("sql" default, or "memory") + optional Prometheus/Loki/Tempo read backends
     telemetry_backend: str = field(default_factory=lambda: os.getenv("XGPU_TELEMETRY_BACKEND", "sql"))
+    prometheus_url: str = field(default_factory=lambda: os.getenv("XGPU_PROMETHEUS_URL", ""))
     loki_url: str = field(default_factory=lambda: os.getenv("XGPU_LOKI_URL", ""))
     tempo_url: str = field(default_factory=lambda: os.getenv("XGPU_TEMPO_URL", ""))
 
