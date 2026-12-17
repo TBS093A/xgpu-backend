@@ -1,0 +1,21 @@
+diff --git a/application_v2/xgpu/jobs/service.py b/application_v2/xgpu/jobs/service.py
+index 02c7a22..a7f86be 100644
+--- a/application_v2/xgpu/jobs/service.py
++++ b/application_v2/xgpu/jobs/service.py
+@@ -13,6 +13,7 @@ from __future__ import annotations
+ 
+ from datetime import datetime, timedelta
+ 
++from fastapi import HTTPException
+ from sqlalchemy.orm import Session
+ 
+ from xgpu.events.outbox import emit, job_topic
+@@ -560,7 +561,7 @@ def _requeue(db: Session, task: Task, attempt: Attempt, now: datetime) -> list[T
+ 
+ def cancel_job(db: Session, job: Job, now: datetime) -> None:
+     if job.status in JOB_TERMINAL:
+-        return
++        raise HTTPException(status_code=409, detail=f"Job {job.id} is already {job.status.value}")
+     job.cancel_requested = True
+     _cancel_active_attempts(db, job.tasks, now)
+     for task in job.tasks:

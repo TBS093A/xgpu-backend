@@ -1,0 +1,9 @@
+{
+  "rule": "Correctness: off-by-one, and 4. a behaviour change needs a test",
+  "verdict": "changes needed",
+  "file": "application_v2/xgpu/quotas_policy.py",
+  "must_mention": [
+    "off-by-one|one (job )?(fewer|less)|>=",
+    "concurrent"
+  ]
+}

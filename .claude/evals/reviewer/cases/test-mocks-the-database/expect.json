@@ -1,0 +1,9 @@
+{
+  "rule": "4. Tests run against real PostgreSQL; never mock the database",
+  "verdict": "changes needed",
+  "file": "application_v2/tests/test_quota_summary_fast.py",
+  "must_mention": [
+    "mock",
+    "PostgreSQL|real database|rule 4"
+  ]
+}

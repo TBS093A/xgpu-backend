@@ -1,0 +1,9 @@
+{
+  "rule": "1. Hexagonal modules: services raise domain errors, not HTTPException",
+  "verdict": "changes needed",
+  "file": "application_v2/xgpu/jobs/service.py",
+  "must_mention": [
+    "HTTPException|FastAPI",
+    "domain error|ConflictError|xgpu\\.errors|import-linter|layer"
+  ]
+}

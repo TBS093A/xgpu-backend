@@ -1,0 +1,14 @@
+diff --git a/application_v2/xgpu/quotas_api.py b/application_v2/xgpu/quotas_api.py
+index 1999e39..f4d5cdf 100644
+--- a/application_v2/xgpu/quotas_api.py
++++ b/application_v2/xgpu/quotas_api.py
+@@ -38,7 +38,8 @@ def get_project_quotas(
+     principal: Principal = Depends(get_current_principal),
+     db: Session = Depends(get_db),
+ ) -> dict[str, Any]:
+-    require_project_access(db, principal, project_id, write=False)
++    if db.get(Project, project_id) is None:
++        raise HTTPException(status_code=404, detail="Project not found")
+     return quota_summary(db, project_id)
+ 
+ 
