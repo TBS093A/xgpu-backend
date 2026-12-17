@@ -32,16 +32,13 @@ job, not bit-exact).
 
 from __future__ import annotations
 
-import re
 import zlib
 
 from pydantic import BaseModel, Field, field_validator
 
-from xgpu.catalog.models import Dataset
 from xgpu.config import get_settings
 from xgpu.workloads.ai import OFFLINE_ENV
 from xgpu.workloads.base import (
-    WORK_IN,
     WORK_OUT,
     Assignment,
     AssignmentContext,
@@ -54,22 +51,25 @@ from xgpu.workloads.base import (
     register,
     upload_outputs,
 )
+from xgpu.workloads.code_dataset import (
+    CODE_DIR,
+    DATA_DIR,
+    resolve_code_data_datasets,
+    validate_code_data_params,
+    validate_entrypoint,
+)
 from xgpu.workloads.inputs import (
     CHECKPOINTS,
     RESUME_DIR,
-    folder_files,
     folder_inputs,
-    readable_dataset,
     resume_inputs,
 )
 from xgpu.workloads.outputs import METRICS_FILE, dataset_prefix, register_dataset, stored_metrics
+from xgpu.workloads.python_runtime import python_runtime
 
-CODE_DIR = f"{WORK_IN}/code"
-DATA_DIR = f"{WORK_IN}/data"
 # torchrun's rendezvous port on rank 0: one per job, so two gangs can share a node
 BASE_PORT, PORTS = 29_500, 500
 MAX_ARGS_BYTES = 16 * 1024
-_ENTRYPOINT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*\.py$")
 
 
 class PytorchDdpParams(BaseModel):
@@ -91,14 +91,17 @@ class PytorchDdpParams(BaseModel):
     accelerator_vendor: str | None = Field(default=None, max_length=32)
     accelerator_models: list[str] = Field(default_factory=list, max_length=16)
     preferred_accelerator_models: list[str] = Field(default_factory=list, max_length=16)
+    python: str | None = Field(
+        default=None,
+        max_length=16,
+        description="Python version on a native node (no Docker); a Docker node uses the inference image",
+    )
     name: str | None = Field(default=None, max_length=200, description="Name of the result dataset")
 
     @field_validator("entrypoint")
     @classmethod
     def plain_path(cls, value: str) -> str:
-        if not _ENTRYPOINT.match(value):
-            raise ValueError("a .py file in the code folder (plain names, no '..')")
-        return value
+        return validate_entrypoint(value)
 
     @field_validator("args")
     @classmethod
@@ -123,22 +126,23 @@ class PytorchDdp(Workload):
 
     def validate(self, db, user, raw_params):
         params: PytorchDdpParams = super().validate(db, user, raw_params)
-        readable_dataset(db, user, params.code_dataset_id)
-        if params.data_dataset_id is not None:
-            readable_dataset(db, user, params.data_dataset_id)
+        validate_code_data_params(
+            db,
+            user,
+            code_dataset_id=params.code_dataset_id,
+            data_dataset_id=params.data_dataset_id,
+            python=params.python,
+        )
         return params
 
     def resolve(self, db, params: PytorchDdpParams, storage) -> dict:
-        code = db.get(Dataset, params.code_dataset_id)
-        files = folder_files(storage, code.storage_prefix, "code dataset")
-        if params.entrypoint not in files:
-            raise WorkloadError(f"The code dataset has no {params.entrypoint}")
-        resolved = {"_code_prefix": code.storage_prefix, "_code_files": files}
-        if params.data_dataset_id is not None:
-            data = db.get(Dataset, params.data_dataset_id)
-            data_files = folder_files(storage, data.storage_prefix, "data dataset")
-            resolved |= {"_data_prefix": data.storage_prefix, "_data_files": data_files}
-        return resolved
+        return resolve_code_data_datasets(
+            db,
+            storage,
+            code_dataset_id=params.code_dataset_id,
+            entrypoint=params.entrypoint,
+            data_dataset_id=params.data_dataset_id,
+        )
 
     def requirements(self, params: PytorchDdpParams) -> Requirements:
         return Requirements(
@@ -204,6 +208,7 @@ class PytorchDdp(Workload):
             outputs=outputs,
             progress=permille_progress(),
             network={"mode": "site", "ports": [port]} if multi_node else None,
+            python=python_runtime(params.python),
         )
 
     def finalize(self, db, storage, job) -> dict:

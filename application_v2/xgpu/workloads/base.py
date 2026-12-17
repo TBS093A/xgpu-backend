@@ -158,6 +158,14 @@ class Workload(ABC):
     @abstractmethod
     def build_assignment(self, ctx: AssignmentContext) -> Assignment: ...
 
+    def on_stage_completed(self, db: Session, storage: Storage, job: Job) -> list[GroupSpec]:
+        """Optional multi-stage hook called once all current work tasks succeed.
+
+        Return additional ``GroupSpec`` batches to keep the job running (e.g. next DiLoCo outer
+        round), or an empty list to proceed directly to ``finalize``.
+        """
+        return []
+
     def finalize(self, db: Session, storage: Storage, job: Job) -> dict | None:
         """Called once when every task succeeded; returns the job result."""
         return None

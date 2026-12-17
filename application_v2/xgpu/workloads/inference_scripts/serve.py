@@ -15,6 +15,7 @@ import base64
 import io
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -172,6 +173,15 @@ def _answer_transformers_stream(run, data, name):  # noqa: C901
     return {"text": "".join(parts)}
 
 
+def _select_dtype(target_device):
+    """Choose optimal universal dtype from device capabilities (bf16 -> fp16 on CUDA, fp32 on CPU)."""
+    if target_device == -1:
+        return torch.float32
+    if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
+    return torch.float16
+
+
 def _build_engine():
     runtime = args.get("runtime", "simple-transformers")
     if runtime == "vllm":
@@ -195,7 +205,17 @@ def _build_engine():
                     gpu_memory_utilization=float(args.get("gpu_memory_utilization", 0.90)),
                 ),
             )
-    return ("transformers", pipeline(PIPELINES[args["task"]], model=args["model"], device=device()))
+    target = device()
+    return (
+        "transformers",
+        pipeline(
+            PIPELINES[args["task"]],
+            model=args["model"],
+            device=target,
+            torch_dtype=_select_dtype(target),
+            model_kwargs={"local_files_only": True},
+        ),
+    )
 
 
 def _answer_vllm_step(engine, data, name):  # noqa: C901
@@ -252,11 +272,34 @@ def _answer_vllm(engine, data, name):
     return {"text": text, "runtime": "vllm"}
 
 
+_STOP_EVENT = threading.Event()
+_STOP_FILE = os.environ.get("XGPU_STOP_FILE") or ""
+
+
+def _on_stop_signal(_signum, _frame):
+    _STOP_EVENT.set()
+
+
+def _should_stop():
+    if _STOP_EVENT.is_set():
+        return True
+    if _STOP_FILE and os.path.exists(_STOP_FILE):
+        _STOP_EVENT.set()
+        return True
+    return False
+
+
+for _sig in (signal.SIGTERM, signal.SIGINT):
+    try:
+        signal.signal(_sig, _on_stop_signal)
+    except (ValueError, OSError):
+        pass
+
 engine_kind, run = _build_engine()
 os.makedirs(args["requests"], exist_ok=True)
 os.makedirs(args["responses"], exist_ok=True)
 print(f"Ready ({engine_kind})", flush=True)
-while True:
+while not _should_stop():
     names = sorted(
         n
         for n in os.listdir(args["requests"])
@@ -266,6 +309,8 @@ while True:
         time.sleep(0.05)
         continue
     for name in names:
+        if _should_stop():
+            break
         path = os.path.join(args["requests"], name)
         try:
             with open(path, encoding="utf-8") as handle:
@@ -287,5 +332,6 @@ while True:
                 os.remove(stale)
             except FileNotFoundError:
                 pass
+print("Shutting down cleanly", flush=True)
 
 
