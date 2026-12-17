@@ -47,12 +47,23 @@ def load_pipeline(target, dtype):
     return AutoPipelineForText2Image.from_pretrained(args["model"], torch_dtype=dtype, local_files_only=True)
 
 
+def _select_dtype(target):
+    """Choose optimal universal dtype from device capabilities (bf16 -> fp16 on CUDA, fp32 on CPU)."""
+    if target != "cuda":
+        return torch.float32
+    if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
+    return torch.float16
+
+
 def main():
     target = device()
-    dtype = torch.float16 if target == "cuda" else torch.float32
+    dtype = _select_dtype(target)
     mode = args.get("mode", "txt2img")
     pipe = load_pipeline(target, dtype)
     pipe = pipe.to(target)
+    if target == "cuda" and hasattr(pipe, "enable_attention_slicing"):
+        pipe.enable_attention_slicing()
     pipe.set_progress_bar_config(disable=True)
 
     items = args["items"]

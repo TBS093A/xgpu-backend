@@ -97,13 +97,30 @@ def _run_llm_vllm(items, out):
             print(f"Item:{item['index']}", flush=True)
 
 
+def _select_dtype(target_device):
+    """Choose optimal universal dtype from device capabilities (bf16 -> fp16 on CUDA, fp32 on CPU)."""
+    if target_device == -1:
+        return torch.float32
+    if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
+    return torch.float16
+
+
 def _build_pipeline_and_call(task):
     options = {}
     if task == "transcription":
         options["chunk_length_s"] = 30
     if task in ("classification", "text-classification"):
         options["top_k"] = args["top_k"]
-    pipe = pipeline(PIPELINES[task], model=args["model"], device=device(), **options)
+    target = device()
+    pipe = pipeline(
+        PIPELINES[task],
+        model=args["model"],
+        device=target,
+        torch_dtype=_select_dtype(target),
+        model_kwargs={"local_files_only": True},
+        **options,
+    )
     tokenizer = getattr(pipe, "tokenizer", None)
     if tokenizer is not None and tokenizer.pad_token is None and tokenizer.eos_token is not None:
         tokenizer.pad_token = tokenizer.eos_token  # GPT-2 style decoders: batching needs padding

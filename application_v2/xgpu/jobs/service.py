@@ -200,16 +200,43 @@ def submit_job(  # noqa: C901, PLR0912, PLR0915
             )
         except QuotaExceededError as exc:
             raise WorkloadError(str(exc), status_code=exc.status_code) from exc
-    index = 0
-    for group_index, group_spec in enumerate(groups):
-        group = TaskGroup(job_id=job.id, index=group_index, size=len(group_spec.tasks), status=TaskStatus.PENDING)
+    index = _enqueue_groups(db, job, groups)
+    emit(db, job_topic(job.id), "job.created", job_id=job.id, tasks=index)
+    return job
+
+
+def _enqueue_groups(
+    db: Session,
+    job: Job,
+    groups: list,
+    *,
+    start_group_index: int = 0,
+    start_task_index: int = 0,
+) -> int:
+    """Create ``TaskGroup`` and ``Task`` rows for ``groups``; return the next task index."""
+    index = start_task_index
+    for offset, group_spec in enumerate(groups):
+        group = TaskGroup(
+            job_id=job.id,
+            index=start_group_index + offset,
+            size=len(group_spec.tasks),
+            status=TaskStatus.PENDING,
+        )
         db.add(group)
         db.flush()
         for rank, task_spec in enumerate(group_spec.tasks):
-            db.add(Task(job_id=job.id, group_id=group.id, index=index, rank=rank, spec=task_spec.spec, max_attempts=task_spec.max_attempts))
+            db.add(
+                Task(
+                    job_id=job.id,
+                    group_id=group.id,
+                    index=index,
+                    rank=rank,
+                    spec=task_spec.spec,
+                    max_attempts=task_spec.max_attempts,
+                )
+            )
             index += 1
-    emit(db, job_topic(job.id), "job.created", job_id=job.id, tasks=index)
-    return job
+    return index
 
 
 def _job_secret_values(db: Session, job: Job) -> tuple[str, ...]:
@@ -600,6 +627,22 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
     awaiting_verdict = any(task.verification == Verification.PENDING for task in work)
     if statuses and all(status == TaskStatus.SUCCEEDED for status in statuses) and not awaiting_verdict:
         workload = get_workload(job.workload_type)
+        next_groups = workload.on_stage_completed(db, storage, job)
+        if next_groups:
+            next_group_idx = max((g.index for g in job.groups), default=-1) + 1
+            next_task_idx = max((t.index for t in job.tasks), default=-1) + 1
+            added_end = _enqueue_groups(
+                db, job, next_groups, start_group_index=next_group_idx, start_task_index=next_task_idx
+            )
+            db.flush()
+            emit(
+                db,
+                job_topic(job.id),
+                "job.stage_advanced",
+                job_id=job.id,
+                added_tasks=added_end - next_task_idx,
+            )
+            return
         prefix = workload.output_prefix(job)
         if prefix:
             from xgpu.workloads.outputs import publish_accepted_outputs
