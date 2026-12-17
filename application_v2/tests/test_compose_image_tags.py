@@ -11,5 +11,7 @@ def test_compose_and_env_example_default_tags_are_current() -> None:
     env_example = (repo_root / "compose.env.example").read_text(encoding="utf-8")
     assert "0.10.0" not in compose and "0.6.0" not in compose
     assert "0.10.0" not in env_example and "0.6.0" not in env_example
-    assert "XGPU_BACKEND_TAG:-0.42.1" in compose
-    assert "XGPU_FRONTEND_TAG:-0.13.3" in compose
+    assert "XGPU_BACKEND_TAG:-0.59.0" in compose
+    assert "XGPU_FRONTEND_TAG:-0.23.2" in compose
+    assert "XGPU_BACKEND_TAG=0.59.0" in env_example
+    assert "XGPU_FRONTEND_TAG=0.23.2" in env_example
