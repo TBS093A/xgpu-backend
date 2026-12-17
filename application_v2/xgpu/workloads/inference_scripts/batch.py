@@ -97,6 +97,32 @@ def _run_llm_vllm(items, out):
             print(f"Item:{item['index']}", flush=True)
 
 
+def _build_pipeline_and_call(task):
+    options = {}
+    if task == "transcription":
+        options["chunk_length_s"] = 30
+    if task in ("classification", "text-classification"):
+        options["top_k"] = args["top_k"]
+    pipe = pipeline(PIPELINES[task], model=args["model"], device=device(), **options)
+    tokenizer = getattr(pipe, "tokenizer", None)
+    if tokenizer is not None and tokenizer.pad_token is None and tokenizer.eos_token is not None:
+        tokenizer.pad_token = tokenizer.eos_token  # GPT-2 style decoders: batching needs padding
+    if task in ("embeddings", "text-classification"):
+        return pipe, {"truncation": True}
+    if task == "llm-generate":
+        temp = float(args.get("temperature", 0.0))
+        call = {
+            "max_new_tokens": int(args.get("max_new_tokens", 256)),
+            "do_sample": temp > 0.0,
+            "return_full_text": False,
+        }
+        if temp > 0.0:
+            call["temperature"] = temp
+            call["top_p"] = float(args.get("top_p", 0.95))
+        return pipe, call
+    return pipe, {}
+
+
 def main():
     torch.manual_seed(0)
     task = args["task"]
@@ -110,29 +136,7 @@ def main():
         except ImportError:
             pass  # fall back to transformers text-generation pipeline
 
-    options = {}
-    if task == "transcription":
-        options["chunk_length_s"] = 30
-    if task in ("classification", "text-classification"):
-        options["top_k"] = args["top_k"]
-    pipe = pipeline(PIPELINES[task], model=args["model"], device=device(), **options)
-    tokenizer = getattr(pipe, "tokenizer", None)
-    if tokenizer is not None and tokenizer.pad_token is None and tokenizer.eos_token is not None:
-        tokenizer.pad_token = tokenizer.eos_token  # GPT-2 style decoders: batching needs padding
-    call = {}
-    if task in ("embeddings", "text-classification"):
-        call["truncation"] = True
-    elif task == "llm-generate":
-        temp = float(args.get("temperature", 0.0))
-        call = {
-            "max_new_tokens": int(args.get("max_new_tokens", 256)),
-            "do_sample": temp > 0.0,
-            "return_full_text": False,
-        }
-        if temp > 0.0:
-            call["temperature"] = temp
-            call["top_p"] = float(args.get("top_p", 0.95))
-
+    pipe, call = _build_pipeline_and_call(task)
     with open(args["out"], "w", encoding="utf-8") as out:
         items = args["items"]
         for first in range(0, len(items), args["batch_size"]):

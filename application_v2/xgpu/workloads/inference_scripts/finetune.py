@@ -250,6 +250,72 @@ class CheckpointCommitCallback(TrainerCallback):
         )
 
 
+def _try_build_dpo_trainer(model, tokenizer, train_pairs, eval_pairs, *, hf_staging_dir, target, bf16, callbacks):
+    try:
+        from datasets import Dataset as HfDataset
+        from trl import DPOConfig, DPOTrainer
+    except ImportError:
+        return None
+    dpo_args = DPOConfig(
+        output_dir=hf_staging_dir,
+        beta=float(args.get("dpo_beta", 0.1)),
+        num_train_epochs=args["epochs"],
+        learning_rate=args["learning_rate"],
+        per_device_train_batch_size=args["batch_size"],
+        per_device_eval_batch_size=args["batch_size"],
+        gradient_accumulation_steps=args["gradient_accumulation"],
+        logging_steps=1,
+        report_to=[],
+        seed=args["seed"],
+        use_cpu=target == "cpu",
+        bf16=bf16,
+    )
+    return DPOTrainer(
+        model=model,
+        args=dpo_args,
+        train_dataset=HfDataset.from_list(train_pairs),
+        eval_dataset=HfDataset.from_list(eval_pairs) if eval_pairs else None,
+        processing_class=tokenizer,
+        callbacks=callbacks,
+    )
+
+
+def _select_trainer(
+    objective, model, tokenizer, train, evaluation, train_pairs, eval_pairs,
+    *, train_kwargs, hf_staging_dir, target, bf16, callbacks,
+):
+    if objective == "dpo":
+        dpo = _try_build_dpo_trainer(
+            model, tokenizer, train_pairs, eval_pairs,
+            hf_staging_dir=hf_staging_dir, target=target, bf16=bf16, callbacks=callbacks,
+        )
+        if dpo is not None:
+            return dpo
+    return Trainer(
+        model=model,
+        args=TrainingArguments(**train_kwargs),
+        train_dataset=train,
+        eval_dataset=evaluation,
+        data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
+        callbacks=callbacks,
+    )
+
+
+def _load_splits(objective, tokenizer):
+    if objective == "dpo":
+        raw_pairs = preference_examples()
+        random.shuffle(raw_pairs)
+        cut = int(len(raw_pairs) * args["eval_fraction"])
+        eval_pairs, train_pairs = raw_pairs[:cut], raw_pairs[cut:]
+        texts = [p["prompt"] + p["chosen"] for p in raw_pairs]
+    else:
+        eval_pairs, train_pairs = [], []
+        texts = examples(tokenizer=tokenizer)
+        random.shuffle(texts)
+    cut = int(len(texts) * args["eval_fraction"])
+    return texts[cut:], texts[:cut], train_pairs, eval_pairs
+
+
 def main():  # noqa: PLR0915
     target = device()
     random.seed(args["seed"])
@@ -260,18 +326,7 @@ def main():  # noqa: PLR0915
         tokenizer.pad_token = tokenizer.eos_token
 
     objective = args.get("objective", "sft")
-    if objective == "dpo":
-        raw_pairs = preference_examples()
-        random.shuffle(raw_pairs)
-        held_out = int(len(raw_pairs) * args["eval_fraction"])
-        eval_pairs, train_pairs = raw_pairs[:held_out], raw_pairs[held_out:]
-        texts = [p["prompt"] + p["chosen"] for p in raw_pairs]
-    else:
-        eval_pairs, train_pairs = [], []
-        texts = examples(tokenizer=tokenizer)
-        random.shuffle(texts)
-    held_out = int(len(texts) * args["eval_fraction"])
-    eval_texts, train_texts = texts[:held_out], texts[held_out:]
+    train_texts, eval_texts, train_pairs, eval_pairs = _load_splits(objective, tokenizer)
     encode = lambda batch: [tokenizer(text, truncation=True, max_length=args["max_length"]) for text in batch]  # noqa: E731
     train, evaluation = Examples(encode(train_texts)), Examples(encode(eval_texts)) if eval_texts else None
 
@@ -339,62 +394,24 @@ def main():  # noqa: PLR0915
         train_kwargs["metric_for_best_model"] = keep_best_metric
         train_kwargs["greater_is_better"] = not str(keep_best_metric).endswith("loss")
 
-    trainer = None
-    if objective == "dpo":
-        try:
-            from datasets import Dataset as HfDataset
-            from trl import DPOConfig, DPOTrainer
-
-            dpo_args = DPOConfig(
-                output_dir=hf_staging_dir,
-                beta=float(args.get("dpo_beta", 0.1)),
-                num_train_epochs=args["epochs"],
-                learning_rate=args["learning_rate"],
-                per_device_train_batch_size=args["batch_size"],
-                per_device_eval_batch_size=args["batch_size"],
-                gradient_accumulation_steps=args["gradient_accumulation"],
-                logging_steps=1,
-                report_to=[],
-                seed=args["seed"],
-                use_cpu=target == "cpu",
-                bf16=bf16,
-            )
-            trainer = DPOTrainer(
-                model=model,
-                args=dpo_args,
-                train_dataset=HfDataset.from_list(train_pairs),
-                eval_dataset=HfDataset.from_list(eval_pairs) if eval_pairs else None,
-                processing_class=tokenizer,
-                callbacks=[
-                    Report(),
-                    CheckpointCommitCallback(
-                        checkpoints_root,
-                        hf_staging_dir,
-                        initial_generation=prior_gen,
-                        keep_last=keep_last,
-                    ),
-                ],
-            )
-        except ImportError:
-            trainer = None
-
-    if trainer is None:
-        trainer = Trainer(
-            model=model,
-            args=TrainingArguments(**train_kwargs),
-            train_dataset=train,
-            eval_dataset=evaluation,
-            data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
-            callbacks=[
-                Report(),
-                CheckpointCommitCallback(
-                    checkpoints_root,
-                    hf_staging_dir,
-                    initial_generation=prior_gen,
-                    keep_last=keep_last,
-                ),
-            ],
-        )
+    callbacks = [
+        Report(),
+        CheckpointCommitCallback(checkpoints_root, hf_staging_dir, initial_generation=prior_gen, keep_last=keep_last),
+    ]
+    trainer = _select_trainer(
+        objective,
+        model,
+        tokenizer,
+        train,
+        evaluation,
+        train_pairs,
+        eval_pairs,
+        train_kwargs=train_kwargs,
+        hf_staging_dir=hf_staging_dir,
+        target=target,
+        bf16=bf16,
+        callbacks=callbacks,
+    )
     outcome = trainer.train(resume_from_checkpoint=resume_path)
     metrics = {
         "train_loss": outcome.training_loss,
