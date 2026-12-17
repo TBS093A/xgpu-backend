@@ -1,49 +1,22 @@
-diff --git a/application_v2/tests/test_project_quota_release.py b/application_v2/tests/test_project_quota_release.py
-new file mode 100644
-index 0000000..8808d46
---- /dev/null
-+++ b/application_v2/tests/test_project_quota_release.py
-@@ -0,0 +1,43 @@
-+"""Releasing a project quota reservation is safe to repeat and ignores jobs it does not know."""
+diff --git a/application_v2/tests/test_project_quota_reservations.py b/application_v2/tests/test_project_quota_reservations.py
+index 1b4144f..69b411d 100644
+--- a/application_v2/tests/test_project_quota_reservations.py
++++ b/application_v2/tests/test_project_quota_reservations.py
+@@ -269,6 +269,17 @@ def test_releasing_with_negative_hours_does_not_refund_them(db, project):
+     assert db.get(ProjectResourceQuota, project).used_gpu_hours == 0.0
+ 
+ 
++def test_releasing_one_job_leaves_the_other_reservations_of_the_project_alone(db, project):
++    first = reserve_project_quota(db, project_id=project, job_id="j1", demand=_demand(gpus=1))
++    second = reserve_project_quota(db, project_id=project, job_id="j2", demand=_demand(gpus=1))
 +
-+from __future__ import annotations
++    release_project_quota(db, job_id="j1", gpu_hours_consumed=1.0)
++    assert (first.active, second.active) == (False, True)
 +
-+import pytest
-+
-+from xgpu.db import SessionLocal
-+from xgpu.quotas_policy import ProjectResourceQuota, QuotaDemand, release_project_quota, reserve_project_quota, update_project_quota
-+
-+
-+@pytest.fixture
-+def db():
-+    with SessionLocal() as session:
-+        yield session
++    release_project_quota(db, job_id="j2", gpu_hours_consumed=0.5)
++    assert db.get(ProjectResourceQuota, project).used_gpu_hours == 1.5  # each job's hours add up
 +
 +
-+@pytest.fixture
-+def project(api):
-+    headers = api.user("release_owner")
-+    org = api.organization(headers, "release-org")
-+    resp = api.client.post(
-+        f"/organizations/{org['id']}/projects", json={"name": "Release", "slug": "release"}, headers=headers
-+    )
-+    assert resp.status_code == 201, resp.text
-+    return resp.json()["id"]
-+
-+
-+def test_releasing_twice_adds_the_hours_once(db, project):
-+    update_project_quota(db, project_id=project, max_gpus=4)
-+    reserve_project_quota(db, project_id=project, job_id="j1", demand=QuotaDemand(gpus=1, cpu_cores=0.0, ram_mb=0))
-+
-+    release_project_quota(db, job_id="j1", gpu_hours_consumed=1.5)
-+    release_project_quota(db, job_id="j1", gpu_hours_consumed=1.5)
-+
-+    assert db.get(ProjectResourceQuota, project).used_gpu_hours == 1.5
-+
-+
-+def test_releasing_an_unknown_job_changes_nothing(db, project):
-+    update_project_quota(db, project_id=project, max_gpus=4)
-+
-+    release_project_quota(db, job_id="never-submitted", gpu_hours_consumed=3.0)
-+
-+    assert db.get(ProjectResourceQuota, project).used_gpu_hours == 0.0
+ # --- Changing limits ----------------------------------------------------------------------------
+ 
+ 

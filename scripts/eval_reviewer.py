@@ -116,6 +116,19 @@ def run_case(case_dir: Path, *, base: str, model: str, budget: float, timeout: i
     return result
 
 
+def score_saved(case_dir: Path, report_path: Path) -> Result:
+    """Score a review someone else ran on the case's worktree."""
+    expect = json.loads((case_dir / "expect.json").read_text(encoding="utf-8"))
+    result = Result(case=case_dir.name, rule=expect["rule"], expected_verdict=expect["verdict"])
+    if not report_path.exists():
+        result.error = f"no report at {report_path}"
+        return result
+    result.report = report_path.read_text(encoding="utf-8")
+    result.verdict, result.missing = score(result.report, expect)
+    result.passed = not result.missing
+    return result
+
+
 def markdown(results: list[Result], model: str, base: str) -> str:
     passed = sum(r.passed for r in results)
     lines = [
@@ -147,6 +160,11 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", help="case ids to run (default: all)")
     parser.add_argument("--budget", type=float, default=2.0, help="max USD per case (default 2)")
     parser.add_argument("--timeout", type=int, default=900, help="seconds per case (default 900)")
+    parser.add_argument(
+        "--reports",
+        type=Path,
+        help="score reports already written, DIR/<case>.md (e.g. by reviewer subagents in a session); runs nothing",
+    )
     parser.add_argument("--markdown", type=Path, help="write the report here")
     parser.add_argument("--json", type=Path, help="write the results here")
     args = parser.parse_args()
@@ -156,12 +174,15 @@ def main() -> int:
         cases = [c for c in cases if c.name in set(args.only)]
     results = []
     for case_dir in cases:
-        r = run_case(case_dir, base=args.base, model=args.model, budget=args.budget, timeout=args.timeout)
+        if args.reports:
+            r = score_saved(case_dir, args.reports / f"{case_dir.name}.md")
+        else:
+            r = run_case(case_dir, base=args.base, model=args.model, budget=args.budget, timeout=args.timeout)
         print(f"{r.case:32} {'pass' if r.passed else 'FAIL'}  verdict={r.verdict}  ${r.cost_usd:.2f}  {r.seconds}s"
               + (f"  {r.error or '; '.join(r.missing)}" if not r.passed else ""), flush=True)
         results.append(r)
 
-    report = markdown(results, args.model, args.base)
+    report = markdown(results, "reports in " + str(args.reports) if args.reports else args.model, args.base)
     if args.markdown:
         args.markdown.write_text(report, encoding="utf-8")
     if args.json:

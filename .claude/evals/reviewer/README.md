@@ -31,6 +31,16 @@ python3 scripts/eval_reviewer.py --only secret-in-log --model claude-opus-5-5
 python3 scripts/eval_reviewer.py --markdown eval.md --json eval.json
 ```
 
+Without a billed CLI login, run the reviews in a Claude Code session instead:
+1. Make one worktree per case at `develop` with the case's patch committed.
+2. Ask the session to run the `reviewer` subagent on `HEAD~1..HEAD` of each worktree. Give it only the path and range, so it gets no hint about the problem.
+3. Save each report as `<dir>/<case>.md`.
+4. Score them:
+
+```bash
+python3 scripts/eval_reviewer.py --reports <dir> --markdown eval.md
+```
+
 A case passes when the reviewer reaches the expected verdict, names the file and matches every
 regex. The markdown report quotes the full review of every case that failed.
 
