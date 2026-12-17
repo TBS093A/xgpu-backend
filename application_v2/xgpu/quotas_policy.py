@@ -6,6 +6,9 @@
   limit of users (``xgpu.quotas``).
 - **A project without a configured quota has no limits.** A quota exists once a project admin sets
   one (``PUT /projects/{project_id}/quotas``); nothing else creates the row.
+- **Each limit may be empty (``None``): no limit for that resource.** A new quota starts with every
+  limit empty, so setting one limit never brings in hidden defaults for the others, and an admin can
+  lift a limit again without losing the count of used GPU-hours.
 - **At submit** (``reserve_project_quota``, from ``jobs.service.submit_job``), under the quota row
   lock: the number of active jobs, the GPU-hours used, and that the job's largest gang fits the
   limits at all. The job then holds a reservation until it ends (``release_project_quota``), which
@@ -47,11 +50,12 @@ class ProjectResourceQuota(Base):
     __tablename__ = "project_resource_quotas"
 
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
-    max_gpus = Column(Integer, nullable=False, default=8)
-    max_cpu_cores = Column(Float, nullable=False, default=64.0)
-    max_ram_mb = Column(Integer, nullable=False, default=262144)
-    max_concurrent_jobs = Column(Integer, nullable=False, default=16)
-    max_gpu_hours = Column(Float, nullable=False, default=1000.0)
+    # None: no limit for that resource
+    max_gpus = Column(Integer, nullable=True)
+    max_cpu_cores = Column(Float, nullable=True)
+    max_ram_mb = Column(Integer, nullable=True)
+    max_concurrent_jobs = Column(Integer, nullable=True)
+    max_gpu_hours = Column(Float, nullable=True)
     used_gpu_hours = Column(Float, nullable=False, default=0.0)
     guaranteed_min_gpus = Column(Integer, nullable=False, default=0)
     limit_reduction_policy = Column(
@@ -149,6 +153,19 @@ def _get_or_create_quota_locked(db: Session, project_id: int) -> ProjectResource
     return quota
 
 
+class _Unchanged(enum.Enum):
+    UNCHANGED = "UNCHANGED"
+
+
+UNCHANGED = _Unchanged.UNCHANGED
+"""For ``update_project_quota``: leave this limit as it is (``None`` lifts it)."""
+
+
+def _within(amount: float, limit: float | None, *, tolerance: float = 0.0) -> bool:
+    """``amount`` fits ``limit``; an empty limit (None) fits everything."""
+    return limit is None or amount <= limit + tolerance
+
+
 def _aggregate_reservations(db: Session, project_id: int) -> dict[str, dict[str, float | int]]:
     """Admitted jobs, split into running (``used``) and waiting to start (``reserved``)."""
     rows = (
@@ -208,31 +225,35 @@ def reserve_project_quota(
 
     agg = _aggregate_reservations(db, project_id)
     total_jobs = int(agg["used"]["jobs"]) + int(agg["reserved"]["jobs"])
-    if total_jobs + 1 > quota.max_concurrent_jobs:
+    if not _within(total_jobs + 1, quota.max_concurrent_jobs):
         raise QuotaExceededError(
             f"Project {project_id} concurrent jobs quota exceeded ({total_jobs + 1} > {quota.max_concurrent_jobs})",
             resource="concurrent_jobs",
         )
-    if demand.gpus > quota.max_gpus:
+    if not _within(demand.gpus, quota.max_gpus):
         raise QuotaExceededError(
             f"Project {project_id} GPU quota exceeded: a task group needs {demand.gpus} GPUs at once "
             f"> {quota.max_gpus}",
             resource="gpus",
         )
-    if demand.cpu_cores > quota.max_cpu_cores:
+    if not _within(demand.cpu_cores, quota.max_cpu_cores):
         raise QuotaExceededError(
             f"Project {project_id} CPU quota exceeded: a task group needs {demand.cpu_cores:.1f} cores at once "
             f"> {quota.max_cpu_cores:.1f}",
             resource="cpu_cores",
         )
-    if demand.ram_mb > quota.max_ram_mb:
+    if not _within(demand.ram_mb, quota.max_ram_mb):
         raise QuotaExceededError(
             f"Project {project_id} RAM quota exceeded: a task group needs {demand.ram_mb} MiB at once "
             f"> {quota.max_ram_mb} MiB",
             resource="ram_mb",
         )
     projected_hours = quota.used_gpu_hours + demand.estimated_gpu_hours
-    if demand.gpus > 0 and (projected_hours > quota.max_gpu_hours or quota.used_gpu_hours >= quota.max_gpu_hours):
+    if (
+        quota.max_gpu_hours is not None
+        and demand.gpus > 0
+        and (projected_hours > quota.max_gpu_hours or quota.used_gpu_hours >= quota.max_gpu_hours)
+    ):
         raise QuotaExceededError(
             f"Project {project_id} GPU-hours quota exceeded ({projected_hours:.2f} of {quota.max_gpu_hours:.2f})",
             resource="gpu_hours",
@@ -319,6 +340,10 @@ def held_resources(db: Session, project_ids: Iterable[int]) -> dict[int, QuotaDe
     return {pid: QuotaDemand(gpus=g, cpu_cores=c, ram_mb=r) for pid, (g, c, r) in totals.items()}
 
 
+def _limit_text(limit: float | None) -> str:
+    return "no limit" if limit is None else f"{limit:g}"
+
+
 class ProjectQuotaUsage:
     """What each project may still start in one scheduling pass."""
 
@@ -334,9 +359,9 @@ class ProjectQuotaUsage:
             return True
         held = self.held[project_id]
         return (
-            held.gpus + demand.gpus <= quota.max_gpus
-            and held.cpu_cores + demand.cpu_cores <= quota.max_cpu_cores + 1e-6
-            and held.ram_mb + demand.ram_mb <= quota.max_ram_mb
+            _within(held.gpus + demand.gpus, quota.max_gpus)
+            and _within(held.cpu_cores + demand.cpu_cores, quota.max_cpu_cores, tolerance=1e-6)
+            and _within(held.ram_mb + demand.ram_mb, quota.max_ram_mb)
         )
 
     def take(self, project_id: int | None, demand: QuotaDemand) -> None:
@@ -359,8 +384,9 @@ class ProjectQuotaUsage:
             schedulable=False,
             pending_reason=PendingReason.QUOTA,
             detail=(
-                f"Project {project_id} quota: holds {held.gpus}/{quota.max_gpus} GPUs, "
-                f"{held.cpu_cores:g}/{quota.max_cpu_cores:g} CPU cores, {held.ram_mb}/{quota.max_ram_mb} MiB; "
+                f"Project {project_id} quota: holds {held.gpus}/{_limit_text(quota.max_gpus)} GPUs, "
+                f"{held.cpu_cores:g}/{_limit_text(quota.max_cpu_cores)} CPU cores, "
+                f"{held.ram_mb}/{_limit_text(quota.max_ram_mb)} MiB; "
                 f"this group needs {demand.gpus} GPUs, {demand.cpu_cores:g} cores, {demand.ram_mb} MiB"
             ),
             quota_blocked=True,
@@ -375,28 +401,32 @@ def update_project_quota(  # noqa: C901
     db: Session,
     *,
     project_id: int,
-    max_gpus: int | None = None,
-    max_cpu_cores: float | None = None,
-    max_ram_mb: int | None = None,
-    max_concurrent_jobs: int | None = None,
-    max_gpu_hours: float | None = None,
+    max_gpus: int | None | _Unchanged = UNCHANGED,
+    max_cpu_cores: float | None | _Unchanged = UNCHANGED,
+    max_ram_mb: int | None | _Unchanged = UNCHANGED,
+    max_concurrent_jobs: int | None | _Unchanged = UNCHANGED,
+    max_gpu_hours: float | None | _Unchanged = UNCHANGED,
     guaranteed_min_gpus: int | None = None,
     limit_reduction_policy: LimitReductionPolicy | None = None,
 ) -> tuple[ProjectResourceQuota, list[str]]:
-    """Set the project's limits (creating its quota) and apply ``LimitReductionPolicy`` to active jobs."""
+    """Set the project's limits (creating its quota) and apply ``LimitReductionPolicy`` to active jobs.
+
+    A limit left out (``UNCHANGED``) keeps its value; ``None`` lifts it (no limit for that resource).
+    A new quota starts with every limit lifted.
+    """
     quota = _get_or_create_quota_locked(db, project_id)
-    if max_gpus is not None:
-        quota.max_gpus = max_gpus
-    if max_cpu_cores is not None:
-        quota.max_cpu_cores = max_cpu_cores
-    if max_ram_mb is not None:
-        quota.max_ram_mb = max_ram_mb
-    if max_concurrent_jobs is not None:
-        quota.max_concurrent_jobs = max_concurrent_jobs
-    if max_gpu_hours is not None:
-        quota.max_gpu_hours = max_gpu_hours
+    limits = {
+        "max_gpus": max_gpus,
+        "max_cpu_cores": max_cpu_cores,
+        "max_ram_mb": max_ram_mb,
+        "max_concurrent_jobs": max_concurrent_jobs,
+        "max_gpu_hours": max_gpu_hours,
+    }
+    for name, value in limits.items():
+        if value is not UNCHANGED:
+            setattr(quota, name, value)
     if guaranteed_min_gpus is not None:
-        if guaranteed_min_gpus > quota.max_gpus:
+        if quota.max_gpus is not None and guaranteed_min_gpus > quota.max_gpus:
             raise ValueError("guaranteed_min_gpus cannot exceed max_gpus")
         quota.guaranteed_min_gpus = guaranteed_min_gpus
     if limit_reduction_policy is not None:
@@ -418,7 +448,7 @@ def update_project_quota(  # noqa: C901
         total_gpus = sum(r.gpus for r in active_rows)
         total_jobs = len(active_rows)
         for row in active_rows:
-            if total_gpus <= quota.max_gpus and total_jobs <= quota.max_concurrent_jobs:
+            if _within(total_gpus, quota.max_gpus) and _within(total_jobs, quota.max_concurrent_jobs):
                 break
             preempt_candidates.append(row.job_id)
             total_gpus -= row.gpus
@@ -472,10 +502,15 @@ def quota_summary(db: Session, project_id: int) -> dict[str, Any]:
         "guaranteed_min_gpus": quota.guaranteed_min_gpus,
         "limit_reduction_policy": quota.limit_reduction_policy.value,
         "available": {
-            "gpus": max(0, quota.max_gpus - held.gpus),
-            "cpu_cores": max(0.0, quota.max_cpu_cores - held.cpu_cores),
-            "ram_mb": max(0, quota.max_ram_mb - held.ram_mb),
-            "concurrent_jobs": max(0, quota.max_concurrent_jobs - used_jobs - int(reserved["jobs"])),
-            "gpu_hours": max(0.0, round(float(quota.max_gpu_hours - used_hours), 4)),
+            "gpus": _left(quota.max_gpus, held.gpus, 0),
+            "cpu_cores": _left(quota.max_cpu_cores, held.cpu_cores, 0.0),
+            "ram_mb": _left(quota.max_ram_mb, held.ram_mb, 0),
+            "concurrent_jobs": _left(quota.max_concurrent_jobs, used_jobs + int(reserved["jobs"]), 0),
+            "gpu_hours": None if quota.max_gpu_hours is None else max(0.0, round(float(quota.max_gpu_hours - used_hours), 4)),
         },
     }
+
+
+def _left(limit: float | None, used: float, zero: float) -> float | None:
+    """What is left of ``limit`` after ``used``, never below ``zero``; None when there is no limit."""
+    return None if limit is None else max(zero, limit - used)

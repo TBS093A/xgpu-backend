@@ -22,7 +22,12 @@ from xgpu.tenancy.service import can_manage_project, require_project_access
 router = APIRouter(tags=["quotas"])
 
 
+_LIMIT_FIELDS = ("max_gpus", "max_cpu_cores", "max_ram_mb", "max_concurrent_jobs", "max_gpu_hours")
+
+
 class ProjectQuotaUpdateSchema(BaseModel):
+    """A limit left out keeps its value; a limit sent as null is lifted (no limit)."""
+
     max_gpus: int | None = Field(default=None, ge=0, le=10000)
     max_cpu_cores: float | None = Field(default=None, ge=0.0, le=1_000_000.0)
     max_ram_mb: int | None = Field(default=None, ge=0)
@@ -54,14 +59,11 @@ def put_project_quotas(
     if not can_manage_project(db, principal, project_id):
         raise HTTPException(status_code=403, detail="Project admin permission required")
     try:
+        limits = {name: getattr(body, name) for name in _LIMIT_FIELDS if name in body.model_fields_set}
         _quota, preempt_jobs = update_project_quota(
             db,
             project_id=project_id,
-            max_gpus=body.max_gpus,
-            max_cpu_cores=body.max_cpu_cores,
-            max_ram_mb=body.max_ram_mb,
-            max_concurrent_jobs=body.max_concurrent_jobs,
-            max_gpu_hours=body.max_gpu_hours,
+            **limits,
             guaranteed_min_gpus=body.guaranteed_min_gpus,
             limit_reduction_policy=body.limit_reduction_policy,
         )
