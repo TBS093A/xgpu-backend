@@ -36,3 +36,16 @@ def test_blender_engine_selection_and_cli_argument_ordering() -> None:
     )
     assert e_cmd[e_cmd.index("-E") + 1] == "BLENDER_EEVEE_NEXT"
     assert "--cycles-device" not in e_cmd
+
+    # AUTO device injects universal Cycles GPU fallback probe and omits hard --cycles-device flag
+    auto_cmd = BlenderRender().build_command(
+        BlenderRenderParams(model_id=1, engine=RenderEngine.CYCLES, device="AUTO", samples=32),
+        1,
+        1,
+    )
+    assert "--cycles-device" not in auto_cmd
+    expr = auto_cmd[auto_cmd.index("--python-expr") + 1]
+    compile(expr, "<blender-auto>", "exec")
+    assert "'OPTIX', 'CUDA', 'HIP'" in expr
+    assert "s.cycles.samples = 32" in expr
+    assert BlenderRender().requirements(BlenderRenderParams(model_id=1, device="AUTO")).gpu is True

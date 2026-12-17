@@ -37,10 +37,35 @@ class RenderEngine(str, enum.Enum):
 
 
 class RenderDevice(str, enum.Enum):
+    AUTO = "AUTO"
     OPTIX = "OPTIX"
     CUDA = "CUDA"
     HIP = "HIP"
     CPU = "CPU"
+
+
+# Universal runtime probe for RenderDevice.AUTO: prefers hardware raytracing (OPTIX) when the GPU
+# supports it, falling back cleanly to CUDA/HIP/ONEAPI/METAL or CPU without failing on older GPUs.
+_AUTO_CYCLES_DEVICE_EXPR = "\n".join(
+    [
+        "import bpy",
+        "_prefs = bpy.context.preferences.addons['cycles'].preferences",
+        "_chosen = 'CPU'",
+        "for _backend in ('OPTIX', 'CUDA', 'HIP', 'ONEAPI', 'METAL'):",
+        "    try:",
+        "        _prefs.compute_device_type = _backend",
+        "        _prefs.get_devices()",
+        "        if any(d.type == _backend for d in _prefs.devices):",
+        "            for _d in _prefs.devices:",
+        "                _d.use = _d.type == _backend",
+        "            _chosen = _backend",
+        "            break",
+        "    except Exception:",
+        "        pass",
+        "bpy.context.scene.cycles.device = 'CPU' if _chosen == 'CPU' else 'GPU'",
+        "print(f'xgpu: cycles auto-selected device={_chosen}', flush=True)",
+    ]
+)
 
 
 class BlenderSceneParams(BaseModel):
@@ -77,12 +102,19 @@ def blender_command(params: BlenderSceneParams, python: str | None, args: list[s
 
     Blender evaluates CLI arguments strictly left-to-right, so ``-E <engine>`` MUST precede
     ``--python-expr`` (which may invoke ``bpy.ops.render.render()``) and render flags (``-a``).
+    When ``params.device == RenderDevice.AUTO`` on Cycles, a universal GPU backend probe runs
+    before ``python`` and no rigid ``--cycles-device`` flag is forced.
     """
     command = ["blender", "-b", SCENE_PATH, "-E", params.engine.blender_cli_name]
+    expr_parts: list[str] = []
+    if params.engine == RenderEngine.CYCLES and params.device == RenderDevice.AUTO:
+        expr_parts.append(_AUTO_CYCLES_DEVICE_EXPR)
     if python:
-        command += ["--python-expr", python]
+        expr_parts.append(python)
+    if expr_parts:
+        command += ["--python-expr", "\n".join(expr_parts)]
     command += [*args]
-    if params.engine == RenderEngine.CYCLES:
+    if params.engine == RenderEngine.CYCLES and params.device != RenderDevice.AUTO:
         command += ["--", "--cycles-device", params.device.value]
     return command
 
