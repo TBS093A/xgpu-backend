@@ -346,7 +346,7 @@ def _clear_pending_decision(group: TaskGroup, now: datetime) -> None:
     group.last_schedule_attempt_at = now
 
 
-def assign_pending(
+def assign_pending(  # noqa: C901, PLR0912, PLR0915
     db: Session,
     storage: Storage,
     now: datetime,

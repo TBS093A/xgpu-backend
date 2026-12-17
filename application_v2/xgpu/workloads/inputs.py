@@ -54,7 +54,7 @@ def extension(key: str) -> str:
     return suffix if suffix.isascii() and suffix.isalnum() and len(suffix) <= 10 else ""
 
 
-def dataset_files(storage, dataset: Dataset, extensions: frozenset[str] | None = None) -> list[str]:
+def dataset_files(storage, dataset: Dataset, extensions: frozenset[str] | None = None) -> list[str]:  # noqa: C901
     """Keys of the dataset's files (with one of ``extensions``), sorted; at least one.
 
     When the dataset has a published immutable ``DatasetVersion`` manifest (D01), verifies every

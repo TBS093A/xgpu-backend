@@ -87,7 +87,7 @@ def _parse_yaml_or_json(raw: str) -> dict[str, Any]:
         return _parse_simple_yaml(text)
 
 
-def _coerce_scalar(val: str) -> Any:
+def _coerce_scalar(val: str) -> Any:  # noqa: PLR0911
     v = val.strip()
     if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
         return v[1:-1]

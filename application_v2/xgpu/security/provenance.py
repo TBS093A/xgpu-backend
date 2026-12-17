@@ -125,7 +125,7 @@ def sha256_file(path: Path | str) -> str:
     return f"sha256:{hasher.hexdigest()}"
 
 
-def verify_provenance(
+def verify_provenance(  # noqa: C901
     provenance: ArtifactProvenance,
     *,
     actual_digest: str,

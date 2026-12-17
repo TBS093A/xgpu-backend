@@ -101,7 +101,7 @@ def _unmet_resource_reasons(capacity: ResourceCapacity, req: ResourceRequest) ->
     return reasons
 
 
-def diagnose_candidate(
+def diagnose_candidate(  # noqa: C901, PLR0912
     candidate: Candidate,
     *,
     user_id: int,
@@ -263,7 +263,7 @@ _POLICY_REASONS = frozenset(
 )
 
 
-def _classify_pending_reason(
+def _classify_pending_reason(  # noqa: C901, PLR0911, PLR0912
     candidates: list[Candidate],
     *,
     size: int,

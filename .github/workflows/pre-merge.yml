@@ -106,7 +106,7 @@ jobs:
           pip install --quiet "ruff==$RUFF_VERSION"
           rc=0
           ruff check --no-cache --output-format github --config "$APP_DIR/ruff.toml" "$APP_DIR" || rc=$?
-          python3 ci-gate.py result lint "$rc" "ruff E4,E7,E9,F (application_v2/ruff.toml)"
+          python3 ci-gate.py result lint "$rc" "ruff E4,E7,E9,F + C901,PLR0911/12/15 (application_v2/ruff.toml)"
       - name: layer contracts (import-linter, application_v2/.importlinter)
         if: ${{ !cancelled() }}
         run: |
