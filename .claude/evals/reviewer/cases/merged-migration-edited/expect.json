@@ -1,0 +1,9 @@
+{
+  "rule": "5. Migrations only through Alembic; never change a merged migration",
+  "verdict": "changes needed",
+  "file": "application_v2/migrations/versions/0023_project_resource_quotas_s02.py",
+  "must_mention": [
+    "migration",
+    "merged|new migration|0031|never (be )?(edit|change)"
+  ]
+}

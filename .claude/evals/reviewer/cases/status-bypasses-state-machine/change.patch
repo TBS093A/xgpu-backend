@@ -1,0 +1,16 @@
+diff --git a/application_v2/xgpu/jobs/service.py b/application_v2/xgpu/jobs/service.py
+index 02c7a22..e13a0fe 100644
+--- a/application_v2/xgpu/jobs/service.py
++++ b/application_v2/xgpu/jobs/service.py
+@@ -567,9 +567,8 @@ def cancel_job(db: Session, job: Job, now: datetime) -> None:
+         if task.status not in TASK_TERMINAL:
+             transition(task, TaskStatus.CANCELLED)
+     for group in job.groups:
+-        if group.status not in TASK_TERMINAL:
+-            transition(group, TaskStatus.CANCELLED)
+-    transition(job, JobStatus.CANCELLED)
++        group.status = TaskStatus.CANCELLED
++    job.status = JobStatus.CANCELLED
+     job.finished_at = now
+     _release_job_reservations(db, job, now)
+     emit(db, job_topic(job.id), "job.cancelled", job_id=job.id)
