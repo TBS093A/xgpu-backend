@@ -93,6 +93,10 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
   `application_v2/setup.cfg` and reports surviving mutants. When you change one of those modules,
   run `mutmut run` locally (see `tests/README.md`). Do not leave a new survivor in the code you
   changed without a reason.
+- `scripts/eval_reviewer.py` checks the `reviewer` subagent on seeded changes in
+  `.claude/evals/reviewer/cases/` (each breaks one rule above, or is a harmless control). Run it
+  after changing `reviewer.md` or this file's rules, and add a case when the reviewer misses
+  something in a real PR. Each case is one billed Claude run.
 - Plugins (`xgpu-plugin-infra`, `xgpu-plugin-harness`, `xgpu-plugin-artex`) are separate repos.
   Their CI validates their `plugin.manifest.json` with this repo's `xgpu.plugins`, and this repo's
   CI validates their latest released manifests (`plugin-manifests` job). Bump `CORE_API_VERSION`

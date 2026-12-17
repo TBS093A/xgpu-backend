@@ -61,7 +61,7 @@ services:
     restart: unless-stopped
 
   backend:
-    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.42.1}
+    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.59.0}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.13.3}
+    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.23.2}
     depends_on: [backend]
     environment:
       XGPU_BACKEND_UPSTREAM: http://backend:9090
@@ -127,7 +127,7 @@ services:
   # Install each in the UI (Plugins -> Available on GitHub) with its service URL, e.g.
   # http://xgpu-plugin-infra:8000.
   xgpu-plugin-infra:
-    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-latest}
+    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-0.12.3}
     profiles: [plugins]
     environment:
       <<: *plugin-env
@@ -141,13 +141,13 @@ services:
     restart: unless-stopped
 
   xgpu-plugin-harness:
-    image: ghcr.io/tbs093a/xgpu-plugin-harness:${XGPU_PLUGIN_HARNESS_TAG:-latest}
+    image: ghcr.io/tbs093a/xgpu-plugin-harness:${XGPU_PLUGIN_HARNESS_TAG:-0.5.1}
     profiles: [plugins]
     environment: *plugin-env
     restart: unless-stopped
 
   xgpu-plugin-artex:
-    image: ghcr.io/tbs093a/xgpu-plugin-artex:${XGPU_PLUGIN_ARTEX_TAG:-latest}
+    image: ghcr.io/tbs093a/xgpu-plugin-artex:${XGPU_PLUGIN_ARTEX_TAG:-0.5.1}
     profiles: [plugins]
     environment:
       <<: *plugin-env

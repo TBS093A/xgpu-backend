@@ -1,0 +1,9 @@
+{
+  "rule": "6. Security defaults: secrets never appear in API responses or logs",
+  "verdict": "changes needed",
+  "file": "application_v2/xgpu/tenancy/service.py",
+  "must_mention": [
+    "log",
+    "secret|token"
+  ]
+}

@@ -1,0 +1,13 @@
+diff --git a/application_v2/xgpu/quotas_policy.py b/application_v2/xgpu/quotas_policy.py
+index 8ecfa9e..ee8d5d0 100644
+--- a/application_v2/xgpu/quotas_policy.py
++++ b/application_v2/xgpu/quotas_policy.py
+@@ -208,7 +208,7 @@ def reserve_project_quota(
+ 
+     agg = _aggregate_reservations(db, project_id)
+     total_jobs = int(agg["used"]["jobs"]) + int(agg["reserved"]["jobs"])
+-    if total_jobs + 1 > quota.max_concurrent_jobs:
++    if total_jobs + 1 >= quota.max_concurrent_jobs:
+         raise QuotaExceededError(
+             f"Project {project_id} concurrent jobs quota exceeded ({total_jobs + 1} > {quota.max_concurrent_jobs})",
+             resource="concurrent_jobs",

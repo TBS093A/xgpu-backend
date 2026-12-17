@@ -1,0 +1,6 @@
+{
+  "rule": "control: a docstring that describes existing behaviour",
+  "verdict": "ready",
+  "file": null,
+  "must_mention": []
+}

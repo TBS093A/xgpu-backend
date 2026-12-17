@@ -1,0 +1,17 @@
+diff --git a/application_v2/xgpu/quotas_policy.py b/application_v2/xgpu/quotas_policy.py
+index 8ecfa9e..ce9a315 100644
+--- a/application_v2/xgpu/quotas_policy.py
++++ b/application_v2/xgpu/quotas_policy.py
+@@ -264,7 +264,11 @@ def mark_reservation_running(db: Session, job_id: str) -> None:
+ 
+ 
+ def release_project_quota(db: Session, *, job_id: str, gpu_hours_consumed: float = 0.0) -> None:
+-    """End a job's reservation and add the GPU-hours it used to its project."""
++    """End a job's reservation and add the GPU-hours it used to its project.
++
++    A job without an active reservation (no quota when it was submitted, or already released) is
++    left alone, so calling this twice for the same job adds its hours once.
++    """
+     res = (
+         db.query(ProjectQuotaReservation)
+         .filter(ProjectQuotaReservation.job_id == job_id, ProjectQuotaReservation.active.is_(True))
