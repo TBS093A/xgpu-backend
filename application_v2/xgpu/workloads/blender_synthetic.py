@@ -22,7 +22,6 @@ each image is picked from (seed, index) by the backend, so a task downloads only
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from pydantic import Field, model_validator
@@ -50,6 +49,7 @@ from xgpu.workloads.blender import (
 )
 from xgpu.workloads.inputs import dataset_files, dataset_inputs, local_path, pick, readable_dataset
 from xgpu.workloads.outputs import dataset_prefix, index_chunks, register_dataset
+from xgpu.workloads.script_runner import args_binding
 
 SCRIPT = (Path(__file__).parent / "blender_scripts" / "synthetic.py").read_text()
 HDRI_EXTENSIONS = frozenset({"hdr", "exr"})
@@ -191,8 +191,8 @@ class BlenderSynthetic(BlenderWorkload):
         """``backgrounds``: image index -> local path of its HDRI."""
         settings = "\n".join(["import bpy", "s = bpy.context.scene", *scene_settings(params)])
         args = self.script_args(params, start, end, backgrounds)
-        arguments = f"import json\nARGS = json.loads({json.dumps(args)!r})"
-        return blender_command(params, f"{settings}\n{arguments}\n{SCRIPT}", [])
+        arguments = args_binding(args)
+        return blender_command(params, f"{settings}\n{arguments}{SCRIPT}", [])
 
     def build_assignment(self, ctx: AssignmentContext) -> Assignment:
         params: BlenderSyntheticParams = self.parse(ctx.job.params)

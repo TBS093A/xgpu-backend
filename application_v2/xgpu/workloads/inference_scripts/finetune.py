@@ -1,24 +1,18 @@
-# LoRA / QLoRA fine-tuning of a causal language model (transformers + peft), run in
-# XGPU_INFERENCE_IMAGE by the lora-finetune workload as ``python -c "ARGS = {...}; <this file>"``.
-# Not imported by the backend.
-#
-# ARGS:
-#   model        directory of the base model (a Hugging Face snapshot)
-#   device       CUDA | CPU
-#   items        directory of the training files: .txt/.md (one example per file), .jsonl (one per line),
-#                .json (a list of examples); an example is {"text"} or {"prompt", "completion"}
-#   out          output directory: the LoRA adapter (or with merge the merged model), the tokenizer, metrics.json
-#   epochs, learning_rate, batch_size, gradient_accumulation, max_length, eval_fraction, seed,
-#   lora_r, lora_alpha, lora_dropout, target_modules (null: peft's default for the model type),
-#   load_in_4bit (QLoRA, CUDA only), merge (save the base model with the adapter merged in)
+# LoRA / QLoRA fine-tuning of a causal language model (transformers + peft + optional trl DPO),
+# run in XGPU_INFERENCE_IMAGE or a native uv venv by the lora-finetune workload as
+# ``python -c "ARGS = {...}; <this file>"``. Not imported by the backend.
 #
 # Prints "Progress:<0..1000>" as training advances and "Metrics:{...}" with each log.
+# Supports universal precision selection (bf16 -> fp16 on CUDA -> fp32 on CPU), optional gradient
+# checkpointing, rank-0 guarded multi-GPU saving, atomic commit-manifest-last checkpoints, and
+# cross-platform graceful preemption via SIGTERM or XGPU_STOP_FILE.
 
 import hashlib
 import json
 import os
 import random
 import shutil
+import signal
 import sys
 from datetime import datetime, timezone
 
@@ -36,7 +30,21 @@ from transformers import (
 args = ARGS  # noqa: F821 - defined by the backend in front of this script
 
 
-def device():
+def rank_info() -> tuple[int, int]:
+    """Return ``(rank, world_size)`` from torchrun env vars (defaults to single-process 0, 1)."""
+    return int(os.environ.get("RANK", "0")), max(1, int(os.environ.get("WORLD_SIZE", "1")))
+
+
+def is_main_process() -> bool:
+    return rank_info()[0] == 0
+
+
+def _distributed_barrier() -> None:
+    if torch.distributed.is_available() and torch.distributed.is_initialized():
+        torch.distributed.barrier()
+
+
+def device() -> str:
     if args["device"] == "CUDA":
         if not torch.cuda.is_available():
             sys.exit("CUDA requested but no GPU is visible in the container")
@@ -44,6 +52,15 @@ def device():
     if args["load_in_4bit"]:
         sys.exit("load_in_4bit needs a CUDA device")
     return "cpu"
+
+
+def select_precision(target: str) -> tuple[torch.dtype, bool, bool]:
+    """Choose ``(torch_dtype, use_bf16, use_fp16)`` universally from device capabilities."""
+    if target != "cuda":
+        return torch.float32, False, False
+    if torch.cuda.is_bf16_supported():
+        return torch.bfloat16, True, False
+    return torch.float16, False, True
 
 
 def _format_messages(messages, tokenizer):
@@ -117,31 +134,31 @@ def _sha256_file(path: str) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def discover_resume_checkpoint(resume_dir: str | None) -> tuple[str | None, int]:  # noqa: PLR0911
-    """Verify a downloaded committed checkpoint generation in ``resume_dir`` before resuming (T02 + T03).
-
-    Returns ``(checkpoint_subdir_path, generation_number)`` or ``(None, 0)``.
-    """
+def discover_resume_checkpoint(resume_dir: str | None) -> tuple[str | None, int]:
+    """Verify a downloaded committed checkpoint generation in ``resume_dir`` before resuming (T02 + T03)."""
     if not resume_dir or not os.path.isdir(resume_dir):
         return None, 0
-    manifest_path = os.path.join(resume_dir, "manifest.json")
-    if not os.path.isfile(manifest_path):
+
+    def _verified_manifest() -> dict | None:
+        manifest_path = os.path.join(resume_dir, "manifest.json")
+        if not os.path.isfile(manifest_path):
+            return None
+        try:
+            with open(manifest_path, encoding="utf-8") as handle:
+                parsed = json.load(handle)
+        except Exception:
+            return None
+        if parsed.get("status") != "COMMITTED" or not parsed.get("shards"):
+            return None
+        for shard in parsed["shards"]:
+            full = os.path.join(resume_dir, str(shard["path"]).lstrip("/"))
+            if not os.path.isfile(full) or _sha256_file(full)[0] != shard.get("sha256"):
+                return None
+        return parsed
+
+    manifest = _verified_manifest()
+    if manifest is None:
         return None, 0
-    try:
-        with open(manifest_path, encoding="utf-8") as handle:
-            manifest = json.load(handle)
-    except Exception:
-        return None, 0
-    if manifest.get("status") != "COMMITTED" or not manifest.get("shards"):
-        return None, 0
-    for shard in manifest["shards"]:
-        rel = str(shard["path"]).lstrip("/")
-        full = os.path.join(resume_dir, rel)
-        if not os.path.isfile(full):
-            return None, 0
-        actual, _ = _sha256_file(full)
-        if actual != shard.get("sha256"):
-            return None, 0
     ckpt_dirs = sorted(
         d
         for d in os.listdir(resume_dir)
@@ -159,11 +176,11 @@ def commit_local_generation(
     generation: int,
     step: int,
     keep_last: int,
+    world_size: int = 1,
     metrics: dict | None = None,
 ) -> str:
     """Publish a Hugging Face checkpoint into an atomic ``gen-<NNNNNN>`` directory (manifest written last)."""
-    gen_name = f"gen-{generation:06d}"
-    gen_dir = os.path.join(checkpoints_root, gen_name)
+    gen_dir = os.path.join(checkpoints_root, f"gen-{generation:06d}")
     ckpt_basename = os.path.basename(hf_checkpoint_dir.rstrip(os.sep))
     target_ckpt = os.path.join(gen_dir, ckpt_basename)
     os.makedirs(gen_dir, exist_ok=True)
@@ -182,7 +199,7 @@ def commit_local_generation(
     manifest = {
         "generation": generation,
         "step": int(step),
-        "world_size": 1,
+        "world_size": max(1, int(world_size)),
         "status": "COMMITTED",
         "shards": shards,
         "metrics": dict(metrics or {}),
@@ -194,7 +211,6 @@ def commit_local_generation(
         json.dump(manifest, handle, sort_keys=True)
     os.replace(tmp_manifest, final_manifest)
 
-    # Prune older local generations beyond retention limit
     existing_gens = sorted(
         d
         for d in os.listdir(checkpoints_root)
@@ -219,14 +235,51 @@ class Examples(torch.utils.data.Dataset):
 
 class Report(TrainerCallback):
     def on_log(self, _args, state, _control, logs=None, **_kwargs):
+        if not is_main_process():
+            return
         if logs:
             print("Metrics:" + json.dumps({"step": state.global_step, **logs}), flush=True)
         if state.max_steps:
             print(f"Progress:{int(1000 * state.global_step / state.max_steps)}", flush=True)
 
 
+class GracefulStopCallback(TrainerCallback):
+    """Triggers an emergency checkpoint save on SIGTERM/SIGINT or ``XGPU_STOP_FILE`` (Windows + Linux)."""
+
+    def __init__(self, stop_file: str | None):
+        self.stop_file = stop_file
+        self.triggered = False
+
+    def install_signal_handlers(self) -> None:
+        def _handle(_signum, _frame):
+            self.triggered = True
+
+        for sig_name in ("SIGTERM", "SIGINT"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, _handle)
+                except (ValueError, OSError):
+                    pass
+
+    def _check(self, control) -> None:
+        if not self.triggered and self.stop_file and os.path.exists(self.stop_file):
+            self.triggered = True
+        if self.triggered:
+            control.should_save = True
+            control.should_training_stop = True
+
+    def on_step_end(self, _args, _state, control, **_kwargs):
+        self._check(control)
+        return control
+
+    def on_substep_end(self, _args, _state, control, **_kwargs):
+        self._check(control)
+        return control
+
+
 class CheckpointCommitCallback(TrainerCallback):
-    """Wraps each Trainer checkpoint save into a commit-manifest-last generation under /work/out/checkpoints."""
+    """Wraps each rank-0 Trainer checkpoint save into a commit-manifest-last generation."""
 
     def __init__(self, checkpoints_root: str, staging_root: str, *, initial_generation: int, keep_last: int):
         self.checkpoints_root = checkpoints_root
@@ -235,6 +288,8 @@ class CheckpointCommitCallback(TrainerCallback):
         self.keep_last = keep_last
 
     def on_save(self, _args, state, _control, **_kwargs):
+        if not is_main_process():
+            return
         ckpt_dir = os.path.join(self.staging_root, f"checkpoint-{state.global_step}")
         if not os.path.isdir(ckpt_dir):
             return
@@ -246,30 +301,56 @@ class CheckpointCommitCallback(TrainerCallback):
             generation=self.generation,
             step=state.global_step,
             keep_last=self.keep_last,
+            world_size=rank_info()[1],
             metrics=last_metrics,
         )
 
 
-def _try_build_dpo_trainer(model, tokenizer, train_pairs, eval_pairs, *, hf_staging_dir, target, bf16, callbacks):
+def _common_training_kwargs(
+    *, hf_staging_dir: str, target: str, bf16: bool, fp16: bool, has_eval: bool, policy: dict
+) -> dict:
+    save_every_steps = int(policy.get("save_every_steps", args.get("checkpoint_every_steps", 50)))
+    keep_last = int(policy.get("keep_last", args.get("checkpoint_keep_last", 2)))
+    keep_best_metric = policy.get("keep_best_metric", args.get("checkpoint_keep_best_metric"))
+    save_strategy = "steps" if save_every_steps > 0 else "epoch"
+    load_best = bool(keep_best_metric and has_eval)
+    eval_strategy = (save_strategy if load_best else "epoch") if has_eval else "no"
+    kwargs = {
+        "output_dir": hf_staging_dir,
+        "num_train_epochs": args["epochs"],
+        "learning_rate": args["learning_rate"],
+        "per_device_train_batch_size": args["batch_size"],
+        "per_device_eval_batch_size": args["batch_size"],
+        "gradient_accumulation_steps": args["gradient_accumulation"],
+        "gradient_checkpointing": bool(args.get("gradient_checkpointing", False)),
+        "logging_steps": 1,
+        "eval_strategy": eval_strategy,
+        "save_strategy": save_strategy,
+        "save_total_limit": keep_last,
+        "report_to": [],
+        "seed": args["seed"],
+        "use_cpu": target == "cpu",
+        "bf16": bf16,
+        "fp16": fp16,
+    }
+    if save_strategy == "steps":
+        kwargs["save_steps"] = save_every_steps
+        if eval_strategy == "steps":
+            kwargs["eval_steps"] = save_every_steps
+    if load_best:
+        kwargs["load_best_model_at_end"] = True
+        kwargs["metric_for_best_model"] = keep_best_metric
+        kwargs["greater_is_better"] = not str(keep_best_metric).endswith("loss")
+    return kwargs
+
+
+def _build_dpo_trainer(model, tokenizer, train_pairs, eval_pairs, *, common_kwargs: dict, callbacks: list):
     try:
         from datasets import Dataset as HfDataset
         from trl import DPOConfig, DPOTrainer
-    except ImportError:
-        return None
-    dpo_args = DPOConfig(
-        output_dir=hf_staging_dir,
-        beta=float(args.get("dpo_beta", 0.1)),
-        num_train_epochs=args["epochs"],
-        learning_rate=args["learning_rate"],
-        per_device_train_batch_size=args["batch_size"],
-        per_device_eval_batch_size=args["batch_size"],
-        gradient_accumulation_steps=args["gradient_accumulation"],
-        logging_steps=1,
-        report_to=[],
-        seed=args["seed"],
-        use_cpu=target == "cpu",
-        bf16=bf16,
-    )
+    except ImportError as exc:
+        sys.exit(f"DPO objective requires 'trl' and 'datasets' packages in the runtime: {exc}")
+    dpo_args = DPOConfig(**common_kwargs, beta=float(args.get("dpo_beta", 0.1)))
     return DPOTrainer(
         model=model,
         args=dpo_args,
@@ -280,67 +361,20 @@ def _try_build_dpo_trainer(model, tokenizer, train_pairs, eval_pairs, *, hf_stag
     )
 
 
-def _select_trainer(
-    objective, model, tokenizer, train, evaluation, train_pairs, eval_pairs,
-    *, train_kwargs, hf_staging_dir, target, bf16, callbacks,
-):
-    if objective == "dpo":
-        dpo = _try_build_dpo_trainer(
-            model, tokenizer, train_pairs, eval_pairs,
-            hf_staging_dir=hf_staging_dir, target=target, bf16=bf16, callbacks=callbacks,
-        )
-        if dpo is not None:
-            return dpo
-    return Trainer(
-        model=model,
-        args=TrainingArguments(**train_kwargs),
-        train_dataset=train,
-        eval_dataset=evaluation,
-        data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
-        callbacks=callbacks,
-    )
-
-
-def _load_splits(objective, tokenizer):
-    if objective == "dpo":
-        raw_pairs = preference_examples()
-        random.shuffle(raw_pairs)
-        cut = int(len(raw_pairs) * args["eval_fraction"])
-        eval_pairs, train_pairs = raw_pairs[:cut], raw_pairs[cut:]
-        texts = [p["prompt"] + p["chosen"] for p in raw_pairs]
-    else:
-        eval_pairs, train_pairs = [], []
-        texts = examples(tokenizer=tokenizer)
-        random.shuffle(texts)
-    cut = int(len(texts) * args["eval_fraction"])
-    return texts[cut:], texts[:cut], train_pairs, eval_pairs
-
-
-def main():  # noqa: PLR0915
-    target = device()
-    random.seed(args["seed"])
-    torch.manual_seed(args["seed"])
-
-    tokenizer = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    objective = args.get("objective", "sft")
-    train_texts, eval_texts, train_pairs, eval_pairs = _load_splits(objective, tokenizer)
-    encode = lambda batch: [tokenizer(text, truncation=True, max_length=args["max_length"]) for text in batch]  # noqa: E731
-    train, evaluation = Examples(encode(train_texts)), Examples(encode(eval_texts)) if eval_texts else None
-
-    options = {"local_files_only": True}
+def _load_model(target: str, compute_dtype: torch.dtype):
+    options: dict = {"local_files_only": True, "torch_dtype": compute_dtype}
     if args["load_in_4bit"]:
         from transformers import BitsAndBytesConfig
 
         options["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16
+            load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=compute_dtype
         )
-    bf16 = target == "cuda" and torch.cuda.is_bf16_supported()
-    options["torch_dtype"] = torch.bfloat16 if bf16 else torch.float32
     model = AutoModelForCausalLM.from_pretrained(args["model"], **options)
-    model = get_peft_model(
+    if args.get("gradient_checkpointing"):
+        model.config.use_cache = False
+        model.gradient_checkpointing_enable()
+        model.enable_input_require_grads()
+    return get_peft_model(
         model,
         LoraConfig(
             r=args["lora_r"],
@@ -351,85 +385,103 @@ def main():  # noqa: PLR0915
         ),
     )
 
-    policy = args.get("checkpoint_policy") or {}
-    save_every_steps = int(policy.get("save_every_steps", args.get("checkpoint_every_steps", 50)))
-    keep_last = int(policy.get("keep_last", args.get("checkpoint_keep_last", 2)))
-    keep_best_metric = policy.get("keep_best_metric", args.get("checkpoint_keep_best_metric"))
-    resume_enabled = bool(policy.get("resume_from_latest", args.get("resume_from_checkpoint", True)))
 
+def _load_splits(objective: str, tokenizer):
+    if objective == "dpo":
+        raw_pairs = preference_examples()
+        random.shuffle(raw_pairs)
+        cut = int(len(raw_pairs) * args["eval_fraction"])
+        return [], [], raw_pairs[cut:], raw_pairs[:cut]
+    texts = examples(tokenizer=tokenizer)
+    random.shuffle(texts)
+    cut = int(len(texts) * args["eval_fraction"])
+    return texts[cut:], texts[:cut], [], []
+
+
+def _encode_batch(tokenizer, texts: list[str]) -> list[dict]:
+    return [tokenizer(text, truncation=True, max_length=args["max_length"]) for text in texts]
+
+
+def _save_final_artifacts(model, tokenizer, metrics: dict, hf_staging_dir: str) -> None:
+    _distributed_barrier()
+    if is_main_process():
+        shutil.rmtree(hf_staging_dir, ignore_errors=True)
+        to_save = model.merge_and_unload() if args["merge"] else model
+        to_save.save_pretrained(args["out"])
+        tokenizer.save_pretrained(args["out"])
+        with open(os.path.join(args["out"], "metrics.json"), "w", encoding="utf-8") as out:
+            json.dump(metrics, out)
+        print("Metrics:" + json.dumps(metrics), flush=True)
+    _distributed_barrier()
+
+
+def main():
+    target = device()
+    compute_dtype, bf16, fp16 = select_precision(target)
+    random.seed(args["seed"])
+    torch.manual_seed(args["seed"])
+
+    tokenizer = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    objective = args.get("objective", "sft")
+    train_texts, eval_texts, train_pairs, eval_pairs = _load_splits(objective, tokenizer)
+    train = Examples(_encode_batch(tokenizer, train_texts)) if train_texts else None
+    evaluation = Examples(_encode_batch(tokenizer, eval_texts)) if eval_texts else None
+    has_eval = bool(eval_pairs) if objective == "dpo" else evaluation is not None
+
+    model = _load_model(target, compute_dtype)
+
+    policy = args.get("checkpoint_policy") or {}
+    keep_last = int(policy.get("keep_last", args.get("checkpoint_keep_last", 2)))
+    resume_enabled = bool(policy.get("resume_from_latest", args.get("resume_from_checkpoint", True)))
     checkpoints_root = os.path.join(args["out"], "checkpoints")
     hf_staging_dir = os.path.join(args["out"], ".hf-checkpoints")
     os.makedirs(checkpoints_root, exist_ok=True)
     os.makedirs(hf_staging_dir, exist_ok=True)
 
-    resume_path, prior_gen = (
-        discover_resume_checkpoint(args.get("resume_dir")) if resume_enabled else (None, 0)
+    resume_path, prior_gen = discover_resume_checkpoint(args.get("resume_dir")) if resume_enabled else (None, 0)
+    common_kwargs = _common_training_kwargs(
+        hf_staging_dir=hf_staging_dir, target=target, bf16=bf16, fp16=fp16, has_eval=has_eval, policy=policy
     )
-
-    save_strategy = "steps" if save_every_steps > 0 else "epoch"
-    load_best = bool(keep_best_metric and evaluation is not None)
-    eval_strategy = (save_strategy if load_best else "epoch") if evaluation else "no"
-    train_kwargs = {
-        "output_dir": hf_staging_dir,
-        "num_train_epochs": args["epochs"],
-        "learning_rate": args["learning_rate"],
-        "per_device_train_batch_size": args["batch_size"],
-        "per_device_eval_batch_size": args["batch_size"],
-        "gradient_accumulation_steps": args["gradient_accumulation"],
-        "logging_steps": 1,
-        "eval_strategy": eval_strategy,
-        "save_strategy": save_strategy,
-        "save_total_limit": keep_last,
-        "report_to": [],
-        "seed": args["seed"],
-        "use_cpu": target == "cpu",
-        "bf16": bf16,
-    }
-    if save_strategy == "steps":
-        train_kwargs["save_steps"] = save_every_steps
-        if eval_strategy == "steps":
-            train_kwargs["eval_steps"] = save_every_steps
-    if load_best:
-        train_kwargs["load_best_model_at_end"] = True
-        train_kwargs["metric_for_best_model"] = keep_best_metric
-        train_kwargs["greater_is_better"] = not str(keep_best_metric).endswith("loss")
-
+    graceful_stop = GracefulStopCallback(os.environ.get("XGPU_STOP_FILE"))
+    graceful_stop.install_signal_handlers()
     callbacks = [
         Report(),
+        graceful_stop,
         CheckpointCommitCallback(checkpoints_root, hf_staging_dir, initial_generation=prior_gen, keep_last=keep_last),
     ]
-    trainer = _select_trainer(
-        objective,
-        model,
-        tokenizer,
-        train,
-        evaluation,
-        train_pairs,
-        eval_pairs,
-        train_kwargs=train_kwargs,
-        hf_staging_dir=hf_staging_dir,
-        target=target,
-        bf16=bf16,
-        callbacks=callbacks,
-    )
+    if objective == "dpo":
+        trainer = _build_dpo_trainer(
+            model, tokenizer, train_pairs, eval_pairs, common_kwargs=common_kwargs, callbacks=callbacks
+        )
+    else:
+        trainer = Trainer(
+            model=model,
+            args=TrainingArguments(**common_kwargs),
+            train_dataset=train,
+            eval_dataset=evaluation,
+            data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
+            callbacks=callbacks,
+        )
+
     outcome = trainer.train(resume_from_checkpoint=resume_path)
+    if graceful_stop.triggered:
+        if is_main_process():
+            print("Graceful stop completed after emergency checkpoint commit", flush=True)
+        return
+
     metrics = {
         "train_loss": outcome.training_loss,
         "steps": outcome.global_step,
-        "train_examples": len(train),
-        "eval_examples": len(evaluation) if evaluation else 0,
+        "train_examples": len(train_pairs) if objective == "dpo" else len(train),
+        "eval_examples": len(eval_pairs) if objective == "dpo" else (len(evaluation) if evaluation else 0),
     }
-    if evaluation:
+    if has_eval:
         metrics["eval_loss"] = trainer.evaluate()["eval_loss"]
-
-    shutil.rmtree(hf_staging_dir, ignore_errors=True)
-    if args["merge"]:
-        model = model.merge_and_unload()  # a plain model again: usable without peft
-    model.save_pretrained(args["out"])
-    tokenizer.save_pretrained(args["out"])
-    with open(os.path.join(args["out"], "metrics.json"), "w", encoding="utf-8") as out:
-        json.dump(metrics, out)
-    print("Metrics:" + json.dumps(metrics), flush=True)
+    _save_final_artifacts(model, tokenizer, metrics, hf_staging_dir)
 
 
-main()
+if __name__ == "__main__":
+    main()

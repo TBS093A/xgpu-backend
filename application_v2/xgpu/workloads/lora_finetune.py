@@ -48,6 +48,7 @@ from xgpu.workloads.inputs import (
     resume_inputs,
 )
 from xgpu.workloads.outputs import METRICS_FILE, stored_metrics
+from xgpu.workloads.script_runner import extract_command_args, torchrun_inline_command
 
 ITEMS_DIR = f"{WORK_IN}/items"
 TRAINING_FILES = frozenset({"txt", "md", "jsonl", "json"})
@@ -86,6 +87,10 @@ class LoraFinetuneParams(AiModelParams):
         default=None, max_length=64, description="Modules to adapt; empty: peft's default for the model type"
     )
     load_in_4bit: bool = Field(default=False, description="QLoRA: the base model quantised to 4 bits (CUDA only)")
+    gradient_checkpointing: bool = Field(
+        default=False,
+        description="Trade extra compute for lower VRAM during backpropagation (recommended on smaller GPUs)",
+    )
     merge: bool = Field(default=False, description="Save the base model with the adapter merged in")
     checkpoint_every_steps: int = Field(
         default=50,
@@ -181,6 +186,7 @@ class LoraFinetune(AiModelWorkload):
                     "lora_dropout",
                     "target_modules",
                     "load_in_4bit",
+                    "gradient_checkpointing",
                     "merge",
                     "checkpoint_every_steps",
                     "checkpoint_keep_last",
@@ -194,17 +200,8 @@ class LoraFinetune(AiModelWorkload):
         assignment = super().build_assignment(ctx)
         params: LoraFinetuneParams = self.parse(ctx.job.params)
         if params.gpus > 1:
-            inline_code = assignment.command[2]
-            assignment.command = [
-                "python",
-                "-c",
-                (
-                    "import os, subprocess, sys, tempfile; "
-                    "path = os.path.join(tempfile.gettempdir(), 'xgpu_lora_train.py'); "
-                    f"open(path, 'w', encoding='utf-8').write({inline_code!r}); "
-                    f"sys.exit(subprocess.call(['torchrun', '--standalone', '--nproc_per_node={params.gpus}', path]))"
-                ),
-            ]
+            args = extract_command_args(assignment.command)
+            assignment.command = torchrun_inline_command(self.script, args, nproc_per_node=params.gpus)
         return assignment
 
     def output_sync_dirs(self, params: LoraFinetuneParams) -> list[str]:

@@ -161,7 +161,7 @@ def test_lora_finetune_dpo_and_multi_gpu_torchrun(api):
     assignments = api.heartbeat(node)["assignments"]
     assert len(assignments) == 1
     assert assignments[0]["requirements"]["gpu_count"] == 2
-    assert "torchrun" in assignments[0]["command"][2]
+    assert "torch.distributed.run" in assignments[0]["command"][2]
     assert "--nproc_per_node=2" in assignments[0]["command"][2]
 
 

@@ -11,6 +11,7 @@ from xgpu.workloads.blender_synthetic import (
     image_file,
     index_chunks,
 )
+from xgpu.workloads.script_runner import extract_command_args
 
 WORKLOAD = BlenderSynthetic()
 
@@ -20,11 +21,8 @@ def python_of(command: list[str]) -> str:
 
 
 def args_of(python: str) -> dict:
-    """The ARGS line the backend puts in front of the script, evaluated like Blender would."""
-    line = next(line for line in python.splitlines() if line.startswith("ARGS = "))
-    namespace: dict = {}
-    exec("import json\n" + line, namespace)  # noqa: S102 - test of generated code
-    return namespace["ARGS"]
+    """The ARGS payload the backend puts in front of the script."""
+    return extract_command_args(["python", "-c", python])
 
 
 def test_images_are_split_into_index_chunks():
