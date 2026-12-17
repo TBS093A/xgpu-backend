@@ -1,6 +1,7 @@
 import enum
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint
+from datetime import datetime, timezone
+from sqlalchemy import JSON, Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from xgpu.auth.tokens import hash_token, new_secret
@@ -213,3 +214,22 @@ class Server(Base):
         from xgpu.scheduling.resources import parse_ram_mb
 
         return parse_ram_mb(self.ram)
+
+
+class ServerProvision(Base):
+    """A structured backend-to-agent directive to pre-install a Python runtime, Docker image, or verify tools."""
+
+    __tablename__ = "server_provisions"
+    id = Column(String(36), primary_key=True)
+    server_id = Column(Integer, ForeignKey("servers.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(32), nullable=False)
+    spec = Column(JSON, nullable=False)
+    status = Column(String(32), nullable=False, default="PENDING", server_default="PENDING", index=True)
+    log_tail = Column(Text, nullable=True)
+    result = Column(JSON, nullable=True)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    server = relationship("Server")

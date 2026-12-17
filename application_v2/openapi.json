@@ -6617,6 +6617,63 @@
     "title": "ProjectRole",
     "type": "string"
    },
+   "ProvisionEventSchema": {
+    "properties": {
+     "error": {
+      "anyOf": [
+       {
+        "maxLength": 10000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "log_lines": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 1000,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Log Lines"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Result"
+     },
+     "status": {
+      "enum": [
+       "RUNNING",
+       "SUCCEEDED",
+       "FAILED"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ProvisionEventSchema",
+    "type": "object"
+   },
    "RateCardCreateSchema": {
     "properties": {
      "effective_from": {
@@ -7246,6 +7303,201 @@
      "description"
     ],
     "title": "ServerCreateSchema",
+    "type": "object"
+   },
+   "ServerProvisionCreateSchema": {
+    "description": "Request to remotely install/pre-warm a runtime, pull a workload image, or verify host tools.",
+    "properties": {
+     "image": {
+      "anyOf": [
+       {
+        "maxLength": 300,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image"
+     },
+     "kind": {
+      "default": "python_runtime",
+      "enum": [
+       "python_runtime",
+       "docker_image",
+       "verify_tools"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "packages": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 64,
+      "title": "Packages",
+      "type": "array"
+     },
+     "preset": {
+      "anyOf": [
+       {
+        "enum": [
+         "ai-default",
+         "custom"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": "ai-default",
+      "description": "For python_runtime: 'ai-default' includes torch + AI_PACKAGES, 'custom' installs only packages",
+      "title": "Preset"
+     },
+     "python_version": {
+      "anyOf": [
+       {
+        "maxLength": 16,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Python Version"
+     },
+     "tools": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Tools",
+      "type": "array"
+     },
+     "torch_version": {
+      "anyOf": [
+       {
+        "maxLength": 32,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Torch Version"
+     }
+    },
+    "title": "ServerProvisionCreateSchema",
+    "type": "object"
+   },
+   "ServerProvisionResponseSchema": {
+    "properties": {
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "log_tail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Log Tail"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Result"
+     },
+     "server_id": {
+      "title": "Server Id",
+      "type": "integer"
+     },
+     "spec": {
+      "additionalProperties": true,
+      "title": "Spec",
+      "type": "object"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "user_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "User Id"
+     }
+    },
+    "required": [
+     "id",
+     "server_id",
+     "kind",
+     "spec",
+     "status",
+     "created_at"
+    ],
+    "title": "ServerProvisionResponseSchema",
     "type": "object"
    },
    "ServerResponseSchema": {
@@ -11563,6 +11815,62 @@
      }
     ],
     "summary": "Heartbeat",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/agent/v1/provisions/{provision_id}/events": {
+   "post": {
+    "description": "Report status, logs, and result of a remote runtime provisioning directive.",
+    "operationId": "post_provision_event_agent_v1_provisions__provision_id__events_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "provision_id",
+      "required": true,
+      "schema": {
+       "title": "Provision Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProvisionEventSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Post Provision Event",
     "tags": [
      "agent"
     ]
@@ -19258,6 +19566,54 @@
     ]
    }
   },
+  "/servers/provisions/{provision_id}": {
+   "get": {
+    "description": "Poll status, logs, and result of a remote runtime provisioning directive.",
+    "operationId": "get_provision_servers_provisions__provision_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "provision_id",
+      "required": true,
+      "schema": {
+       "title": "Provision Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServerProvisionResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Provision",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
   "/servers/{server_id}": {
    "delete": {
     "operationId": "delete_server_servers__server_id__delete",
@@ -19574,6 +19930,114 @@
      }
     ],
     "summary": "Enter Maintenance",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
+  "/servers/{server_id}/provisions": {
+   "get": {
+    "description": "List recent remote runtime provisioning directives for a compute node.",
+    "operationId": "list_provisions_servers__server_id__provisions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "server_id",
+      "required": true,
+      "schema": {
+       "title": "Server Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ServerProvisionResponseSchema"
+         },
+         "title": "Response List Provisions Servers  Server Id  Provisions Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Provisions",
+    "tags": [
+     "servers"
+    ]
+   },
+   "post": {
+    "description": "Command a node agent to install a Python runtime, pull a Docker image, or verify tools.",
+    "operationId": "create_provision_servers__server_id__provisions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "server_id",
+      "required": true,
+      "schema": {
+       "title": "Server Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ServerProvisionCreateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServerProvisionResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Create Provision",
     "tags": [
      "servers"
     ]

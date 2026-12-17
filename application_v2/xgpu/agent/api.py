@@ -22,6 +22,7 @@ from xgpu.auth.deps import get_current_server
 from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.models import Server, ServerStatus
+from xgpu.compute.provisioning import pending_provisions_for_agent, record_provision_event
 from xgpu.config import get_settings
 from xgpu.db import get_db
 from xgpu.events.outbox import emit, server_topic
@@ -66,6 +67,13 @@ class AttemptEventSchema(BaseModel):
 class AgentShutdownSchema(BaseModel):
     grace_seconds: int = Field(default=60, ge=0, le=3600)
     reason: str | None = Field(default="controlled agent shutdown", max_length=500)
+
+
+class ProvisionEventSchema(BaseModel):
+    status: Literal["RUNNING", "SUCCEEDED", "FAILED"]
+    log_lines: list[str] | None = Field(default=None, max_length=1000)
+    error: str | None = Field(default=None, max_length=10_000)
+    result: dict[str, Any] | None = None
 
 
 def _mark_alive(server: Server, now: datetime) -> None:
@@ -283,11 +291,13 @@ def heartbeat(
                 )
 
     assignments = _collect_pending_assignments(db, server, storage, running_ids, now, lease_until)
+    provisions = pending_provisions_for_agent(db, server.id)
     db.commit()
     return {
         "assignments": assignments,
         "cancel": stop,
         "checkpoint": checkpoints,
+        "provisions": provisions,
         "lifecycle_state": (server.lifecycle_state or NodeLifecycleState.SCHEDULABLE).value,
         "heartbeat_interval_seconds": max(1, settings.lease_seconds // 4),
         # the owner can change it at any time (PUT /servers/{id}); agents size their slots by it
@@ -525,3 +535,24 @@ def agent_controlled_shutdown(
         "checkpoint_attempt_ids": checkpoint_ids,
         "grace_seconds": data.grace_seconds,
     }
+
+
+@router.post("/provisions/{provision_id}/events")
+def post_provision_event(
+    provision_id: str,
+    data: ProvisionEventSchema,
+    server: Server = Depends(get_current_server),
+    db: Session = Depends(get_db),
+):
+    """Report status, logs, and result of a remote runtime provisioning directive."""
+    _mark_alive(server, utcnow())
+    row = record_provision_event(
+        db,
+        server.id,
+        provision_id,
+        status=data.status,
+        log_lines=data.log_lines,
+        error=data.error,
+        result=data.result,
+    )
+    return {"id": row.id, "status": row.status}

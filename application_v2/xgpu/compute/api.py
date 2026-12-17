@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from xgpu.audit.service import record_audit
-from xgpu.auth.deps import get_current_active_user
+from xgpu.auth.deps import get_current_active_user, require_principal
+from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable, load_removable
 from xgpu.authz.policy import SERVERS, visible
 from xgpu.clock import utcnow
@@ -19,12 +20,15 @@ from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState,
 from xgpu.compute.live import present_server, present_servers
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType
 from xgpu.compute.pools import can_manage_pool
+from xgpu.compute.provisioning import create_server_provision, get_server_provision, list_server_provisions
 from xgpu.compute.schemas import (
     NodeDrainRequestSchema,
     NodeLifecycleReasonSchema,
     NodeQuarantineRequestSchema,
     NodeUnquarantineRequestSchema,
     ServerCreateSchema,
+    ServerProvisionCreateSchema,
+    ServerProvisionResponseSchema,
     ServerResponseSchema,
     ServerUpdateSchema,
     ServerVerificationRecordSchema,
@@ -169,9 +173,52 @@ def get_servers(
     return page
 
 
+@router.get("/servers/provisions/{provision_id}", response_model=ServerProvisionResponseSchema)
+def get_provision(
+    provision_id: str,
+    principal: Principal = Depends(require_principal("servers:read")),
+    db: Session = Depends(get_db),
+):
+    """Poll status, logs, and result of a remote runtime provisioning directive."""
+    return ServerProvisionResponseSchema.model_validate(get_server_provision(db, principal, provision_id))
+
+
 @router.get("/servers/{server_id}", response_model=ServerResponseSchema)
 def get_server(server_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
     return present_server(db, load_readable(db, current_user, SERVERS, server_id))
+
+
+@router.post("/servers/{server_id}/provisions", response_model=ServerProvisionResponseSchema)
+def create_provision(
+    server_id: int,
+    data: ServerProvisionCreateSchema,
+    principal: Principal = Depends(require_principal("servers:write")),
+    db: Session = Depends(get_db),
+):
+    """Command a node agent to install a Python runtime, pull a Docker image, or verify tools."""
+    row = create_server_provision(
+        db,
+        principal,
+        server_id,
+        kind=data.kind,
+        preset=data.preset,
+        python_version=data.python_version,
+        torch_version=data.torch_version,
+        packages=data.packages,
+        image=data.image,
+        tools=data.tools,
+    )
+    return ServerProvisionResponseSchema.model_validate(row)
+
+
+@router.get("/servers/{server_id}/provisions", response_model=list[ServerProvisionResponseSchema])
+def list_provisions(
+    server_id: int,
+    principal: Principal = Depends(require_principal("servers:read")),
+    db: Session = Depends(get_db),
+):
+    """List recent remote runtime provisioning directives for a compute node."""
+    return [ServerProvisionResponseSchema.model_validate(row) for row in list_server_provisions(db, principal, server_id)]
 
 
 @router.get("/servers/{server_id}/verifications", response_model=list[ServerVerificationRecordSchema])

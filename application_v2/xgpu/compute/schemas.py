@@ -194,3 +194,35 @@ class ServerVerificationRecordSchema(BaseModel):
     verification: str
     error: str | None = None
     finished_at: datetime | None = None
+
+
+class ServerProvisionCreateSchema(BaseModel):
+    """Request to remotely install/pre-warm a runtime, pull a workload image, or verify host tools."""
+
+    kind: Literal["python_runtime", "docker_image", "verify_tools"] = "python_runtime"
+    preset: Literal["ai-default", "custom"] | None = Field(
+        default="ai-default",
+        description="For python_runtime: 'ai-default' includes torch + AI_PACKAGES, 'custom' installs only packages",
+    )
+    python_version: str | None = Field(default=None, max_length=16)
+    torch_version: str | None = Field(default=None, max_length=32)
+    packages: list[str] = Field(default_factory=list, max_length=64)
+    image: str | None = Field(default=None, max_length=300)
+    tools: list[str] = Field(default_factory=list, max_length=32)
+
+
+class ServerProvisionResponseSchema(BaseModel):
+    id: str
+    server_id: int
+    user_id: int | None = None
+    kind: str
+    spec: dict
+    status: str
+    log_tail: str | None = None
+    result: dict | None = None
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
