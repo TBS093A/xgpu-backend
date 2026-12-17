@@ -3377,6 +3377,90 @@
     "title": "HeartbeatSchema",
     "type": "object"
    },
+   "HuggingFaceModelSummarySchema": {
+    "properties": {
+     "author": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author"
+     },
+     "downloads": {
+      "default": 0,
+      "title": "Downloads",
+      "type": "integer"
+     },
+     "gated": {
+      "default": false,
+      "title": "Gated",
+      "type": "boolean"
+     },
+     "last_modified": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Modified"
+     },
+     "library_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Library Name"
+     },
+     "likes": {
+      "default": 0,
+      "title": "Likes",
+      "type": "integer"
+     },
+     "pipeline_tag": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Tag"
+     },
+     "private": {
+      "default": false,
+      "title": "Private",
+      "type": "boolean"
+     },
+     "repo_id": {
+      "title": "Repo Id",
+      "type": "string"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     }
+    },
+    "required": [
+     "repo_id"
+    ],
+    "title": "HuggingFaceModelSummarySchema",
+    "type": "object"
+   },
    "HuggingFacePullCreateSchema": {
     "properties": {
      "allow_patterns": {
@@ -3478,6 +3562,22 @@
      "pull"
     ],
     "title": "HuggingFacePullResponseSchema",
+    "type": "object"
+   },
+   "HuggingFaceSearchResponseSchema": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/HuggingFaceModelSummarySchema"
+      },
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "HuggingFaceSearchResponseSchema",
     "type": "object"
    },
    "InvokeSchema": {
@@ -12131,6 +12231,105 @@
      }
     ],
     "summary": "Create Ai Model",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/ai/models/huggingface/search": {
+   "get": {
+    "description": "Search Hugging Face Hub models for interactive selection before pulling into xGPU storage.",
+    "operationId": "search_ai_models_on_huggingface_ai_models_huggingface_search_get",
+    "parameters": [
+     {
+      "description": "Search query (model name, owner, or keyword)",
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "Search query (model name, owner, or keyword)",
+       "maxLength": 120,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional Hugging Face pipeline_tag filter",
+      "in": "query",
+      "name": "task",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 64,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Optional Hugging Face pipeline_tag filter",
+       "title": "Task"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 12,
+       "maximum": 30,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-HF-Token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Hf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HuggingFaceSearchResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Search Ai Models On Huggingface",
     "tags": [
      "catalog"
     ]

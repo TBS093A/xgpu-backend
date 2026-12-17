@@ -5,7 +5,7 @@ files are moved by clients and agents through presigned URLs from the ``Storage`
 through the backend.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from xgpu.auth.deps import require_principal
@@ -17,6 +17,7 @@ from xgpu.catalog.huggingface import (
     HuggingFaceClient,
     get_huggingface_pull,
     list_model_pulls,
+    search_huggingface_models,
     start_huggingface_pull,
 )
 from xgpu.catalog.models import AiModel, Dataset, ThreeDModel
@@ -28,8 +29,10 @@ from xgpu.catalog.schemas import (
     DatasetCreateSchema,
     DatasetResponseSchema,
     DatasetUpdateSchema,
+    HuggingFaceModelSummarySchema,
     HuggingFacePullCreateSchema,
     HuggingFacePullResponseSchema,
+    HuggingFaceSearchResponseSchema,
     StoredFile,
     ThreeDModelCreateSchema,
     ThreeDModelResponseSchema,
@@ -277,6 +280,22 @@ def get_ai_models(
     db: Session = Depends(get_db),
 ):
     return _list(db, principal, AI_MODELS, params, AiModelResponseSchema, project_id=project_id)
+
+
+@router.get("/ai/models/huggingface/search", response_model=HuggingFaceSearchResponseSchema)
+def search_ai_models_on_huggingface(
+    q: str = Query(default="", max_length=120, description="Search query (model name, owner, or keyword)"),
+    task: str | None = Query(default=None, max_length=64, description="Optional Hugging Face pipeline_tag filter"),
+    limit: int = Query(default=12, ge=1, le=30),
+    x_hf_token: str | None = Header(default=None, alias="X-HF-Token"),
+    _principal: Principal = Depends(require_principal("models:read")),
+    hf_client: HuggingFaceClient = Depends(get_hf_client),
+):
+    """Search Hugging Face Hub models for interactive selection before pulling into xGPU storage."""
+    items = search_huggingface_models(hf_client, query=q, task=task, limit=limit, hf_token=x_hf_token)
+    return HuggingFaceSearchResponseSchema(
+        items=[HuggingFaceModelSummarySchema.model_validate(item) for item in items]
+    )
 
 
 @router.post("/ai/models/pull-huggingface", response_model=HuggingFacePullResponseSchema)

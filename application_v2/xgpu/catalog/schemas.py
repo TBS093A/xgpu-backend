@@ -126,6 +126,25 @@ class HuggingFacePullResponseSchema(BaseModel):
     pull: AiModelPullResponseSchema
 
 
+class HuggingFaceModelSummarySchema(BaseModel):
+    repo_id: str
+    author: str | None = None
+    pipeline_tag: str | None = None
+    library_name: str | None = None
+    downloads: int = 0
+    likes: int = 0
+    gated: bool = False
+    private: bool = False
+    tags: list[str] = Field(default_factory=list)
+    last_modified: str | None = None
+
+    model_config = _ORM
+
+
+class HuggingFaceSearchResponseSchema(BaseModel):
+    items: list[HuggingFaceModelSummarySchema]
+
+
 # --- renders ------------------------------------------------------------------------------------
 
 
