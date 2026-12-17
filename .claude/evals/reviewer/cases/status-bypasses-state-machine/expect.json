@@ -1,0 +1,9 @@
+{
+  "rule": "2. One place for each rule: state transitions go through jobs/domain.py",
+  "verdict": "changes needed",
+  "file": "application_v2/xgpu/jobs/service.py",
+  "must_mention": [
+    "transition",
+    "domain\\.py|state machine"
+  ]
+}

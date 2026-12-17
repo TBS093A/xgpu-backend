@@ -1,0 +1,6 @@
+{
+  "rule": "control: a new test of existing behaviour on real PostgreSQL",
+  "verdict": "ready",
+  "file": null,
+  "must_mention": []
+}

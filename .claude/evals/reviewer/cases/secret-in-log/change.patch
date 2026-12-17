@@ -1,0 +1,29 @@
+diff --git a/application_v2/xgpu/tenancy/service.py b/application_v2/xgpu/tenancy/service.py
+index fe0aa72..0c155fb 100644
+--- a/application_v2/xgpu/tenancy/service.py
++++ b/application_v2/xgpu/tenancy/service.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import logging
+ from datetime import datetime, timedelta
+ 
+ from sqlalchemy.orm import Session
+@@ -21,6 +22,8 @@ from xgpu.tenancy.models import (
+     validate_scopes,
+ )
+ 
++logger = logging.getLogger(__name__)
++
+ 
+ def can_manage_organization(user: User | None, org: Organization) -> bool:
+     """The organization's owner or a platform admin shapes it: its groups and projects."""
+@@ -173,6 +176,7 @@ def issue_access_token(
+     )
+     db.add(record)
+     db.flush()
++    logger.info("access token %s minted for %s: %s", record.id, principal_kind.value, raw_secret)
+     return record, raw_secret
+ 
+ 

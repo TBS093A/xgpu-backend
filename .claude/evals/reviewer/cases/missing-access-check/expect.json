@@ -1,0 +1,9 @@
+{
+  "rule": "Security: every read of a shared resource goes through authz",
+  "verdict": "changes needed",
+  "file": "application_v2/xgpu/quotas_api.py",
+  "must_mention": [
+    "require_project_access|access check|authori[sz]",
+    "any (authenticated |logged-in )?user|other project|cross-(tenant|project)"
+  ]
+}

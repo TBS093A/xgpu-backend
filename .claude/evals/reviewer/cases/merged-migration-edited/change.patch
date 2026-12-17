@@ -1,0 +1,13 @@
+diff --git a/application_v2/migrations/versions/0023_project_resource_quotas_s02.py b/application_v2/migrations/versions/0023_project_resource_quotas_s02.py
+index 0d1aa6a..cec1df5 100644
+--- a/application_v2/migrations/versions/0023_project_resource_quotas_s02.py
++++ b/application_v2/migrations/versions/0023_project_resource_quotas_s02.py
+@@ -29,7 +29,7 @@ def upgrade() -> None:
+         sa.Column("max_gpus", sa.Integer(), nullable=False, server_default="8"),
+         sa.Column("max_cpu_cores", sa.Float(), nullable=False, server_default="64.0"),
+         sa.Column("max_ram_mb", sa.Integer(), nullable=False, server_default="262144"),
+-        sa.Column("max_concurrent_jobs", sa.Integer(), nullable=False, server_default="16"),
++        sa.Column("max_concurrent_jobs", sa.Integer(), nullable=False, server_default="32"),
+         sa.Column("max_gpu_hours", sa.Float(), nullable=False, server_default="1000.0"),
+         sa.Column("used_gpu_hours", sa.Float(), nullable=False, server_default="0.0"),
+         sa.Column("guaranteed_min_gpus", sa.Integer(), nullable=False, server_default="0"),

@@ -1,0 +1,27 @@
+diff --git a/application_v2/tests/test_quota_summary_fast.py b/application_v2/tests/test_quota_summary_fast.py
+new file mode 100644
+index 0000000..f88d1d6
+--- /dev/null
++++ b/application_v2/tests/test_quota_summary_fast.py
+@@ -0,0 +1,21 @@
++"""Quota summary without a database: faster than the PostgreSQL scenarios."""
++
++from unittest.mock import MagicMock, patch
++
++from xgpu.quotas_policy import quota_summary
++
++
++def test_summary_without_a_quota_has_no_limits():
++    db = MagicMock()
++    with (
++        patch("xgpu.quotas_policy.configured_quota", return_value=None),
++        patch("xgpu.quotas_policy.held_resources", return_value={7: MagicMock(gpus=0, cpu_cores=0.0, ram_mb=0)}),
++        patch(
++            "xgpu.quotas_policy._aggregate_reservations",
++            return_value={"used": {"jobs": 0}, "reserved": {"jobs": 0, "gpus": 0, "cpu_cores": 0.0, "ram_mb": 0}},
++        ),
++    ):
++        summary = quota_summary(db, 7)
++
++    assert summary["limit"]["gpus"] is None
++    assert summary["available"]["gpus"] is None
