@@ -22,7 +22,7 @@ from xgpu.compute.models import Server, ServerProvision
 from xgpu.config import get_settings
 from xgpu.errors import AccessDeniedError, InvalidInputError, NotFoundError
 from xgpu.events.outbox import emit, server_topic
-from xgpu.workloads.python_runtime import TORCH_VERSION, python_choices, python_runtime
+from xgpu.workloads.python_runtime import AI_WORKLOAD_CAPABILITIES, TORCH_VERSION, python_choices, python_runtime
 
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]<>!=~,@/]{0,199}$")
 _TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -100,7 +100,7 @@ def _build_python_runtime_spec(
             "torch": (torch_version or "").strip() or (TORCH_VERSION if torch_version else ""),
             "packages": extra,
         }
-    spec: dict[str, Any] = {"python": runtime_spec}
+    spec: dict[str, Any] = {"preset": effective_preset, "python": runtime_spec}
     if image and image.strip():
         spec["image"] = _validate_image(image)
     elif effective_preset == "ai-default":
@@ -272,7 +272,14 @@ def record_provision_event(
     if error is not None:
         row.error = str(error)[:4000]
     if result is not None:
-        row.result = result
+        row.result = dict(result)
+
+    if row.status == "SUCCEEDED" and row.kind == "python_runtime" and (row.spec or {}).get("preset") == "ai-default":
+        server = db.get(Server, server_id)
+        if server is not None:
+            merged_caps = sorted(set(server.capabilities or ()) | set(AI_WORKLOAD_CAPABILITIES))
+            server.capabilities = merged_caps
+            row.result = {**(row.result or {}), "enabled_capabilities": merged_caps}
 
     emit(
         db,
