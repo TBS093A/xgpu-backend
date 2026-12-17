@@ -11,7 +11,6 @@ The video lands in the render's ``video/`` folder, so it is listed with the rend
 from __future__ import annotations
 
 import enum
-import posixpath
 
 from pydantic import BaseModel, Field
 
@@ -32,6 +31,7 @@ from xgpu.workloads.base import (
     register,
     upload_outputs,
 )
+from xgpu.workloads.inputs import extension
 
 FRAME_EXTENSIONS = {"png", "jpg", "jpeg", "exr", "tif", "tiff"}
 MAX_FRAMES = 100_000
@@ -73,13 +73,9 @@ def render_frames(keys: list[str], prefix: str) -> list[str]:
         name = key[len(prefix) :]
         if "/" in name:
             continue
-        if posixpath.splitext(name)[1].lstrip(".").lower() in FRAME_EXTENSIONS:
+        if extension(name) in FRAME_EXTENSIONS:
             frames.append(key)
     return sorted(frames)
-
-
-def extension(key: str) -> str:
-    return posixpath.splitext(key)[1].lstrip(".").lower()
 
 
 class VideoEncode(Workload):
@@ -116,8 +112,7 @@ class VideoEncode(Workload):
                 frames = sorted(
                     entry["key"]
                     for entry in manifest["files"]
-                    if "/" not in entry["name"]
-                    and posixpath.splitext(entry["name"])[1].lstrip(".").lower() in FRAME_EXTENSIONS
+                    if "/" not in entry["name"] and extension(entry["name"]) in FRAME_EXTENSIONS
                 )
         if not frames:
             frames = render_frames(storage.list(prefix), prefix)

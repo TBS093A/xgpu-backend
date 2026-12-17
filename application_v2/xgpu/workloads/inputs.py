@@ -54,7 +54,21 @@ def extension(key: str) -> str:
     return suffix if suffix.isascii() and suffix.isalnum() and len(suffix) <= 10 else ""
 
 
-def dataset_files(storage, dataset: Dataset, extensions: frozenset[str] | None = None) -> list[str]:  # noqa: C901
+def _filter_and_validate_keys(
+    dataset: Dataset, raw_keys: list[str], extensions: frozenset[str] | None
+) -> list[str]:
+    keys = [key for key in raw_keys if extensions is None or extension(key) in extensions]
+    if not keys:
+        wanted = f" ({', '.join(sorted(extensions))})" if extensions else ""
+        raise WorkloadError(f"Dataset {dataset.name!r} has no input files{wanted}")
+    if len(keys) > MAX_INPUT_FILES:
+        raise WorkloadError(
+            f"Dataset {dataset.name!r} has {len(keys)} files; a job takes at most {MAX_INPUT_FILES}"
+        )
+    return keys
+
+
+def dataset_files(storage, dataset: Dataset, extensions: frozenset[str] | None = None) -> list[str]:
     """Keys of the dataset's files (with one of ``extensions``), sorted; at least one.
 
     When the dataset has a published immutable ``DatasetVersion`` manifest (D01), verifies every
@@ -71,46 +85,18 @@ def dataset_files(storage, dataset: Dataset, extensions: frozenset[str] | None =
                 raise WorkloadError(
                     f"Dataset {dataset.name!r} v{active_ver.version} failed integrity check: {', '.join(mismatches[:5])}"
                 )
-            keys = [
-                entry.key
-                for entry in manifest.entries
-                if extensions is None or extension(entry.key) in extensions
-            ]
-            if not keys:
-                wanted = f" ({', '.join(sorted(extensions))})" if extensions else ""
-                raise WorkloadError(f"Dataset {dataset.name!r} has no input files{wanted}")
-            if len(keys) > MAX_INPUT_FILES:
-                raise WorkloadError(
-                    f"Dataset {dataset.name!r} has {len(keys)} files; a job takes at most {MAX_INPUT_FILES}"
-                )
-            return keys
+            return _filter_and_validate_keys(dataset, [entry.key for entry in manifest.entries], extensions)
 
     if dataset.job_id:
         from xgpu.workloads.outputs import read_published_manifest_by_ids
 
         published = read_published_manifest_by_ids(storage, dataset.user_id, dataset.job_id)
         if published and published["files"]:
-            keys = sorted(
-                entry["key"]
-                for entry in published["files"]
-                if extensions is None or extension(entry["key"]) in extensions
+            return _filter_and_validate_keys(
+                dataset, sorted(entry["key"] for entry in published["files"]), extensions
             )
-            if not keys:
-                wanted = f" ({', '.join(sorted(extensions))})" if extensions else ""
-                raise WorkloadError(f"Dataset {dataset.name!r} has no input files{wanted}")
-            if len(keys) > MAX_INPUT_FILES:
-                raise WorkloadError(
-                    f"Dataset {dataset.name!r} has {len(keys)} files; a job takes at most {MAX_INPUT_FILES}"
-                )
-            return keys
 
-    keys = [key for key in storage.list(dataset.storage_prefix) if extensions is None or extension(key) in extensions]
-    if not keys:
-        wanted = f" ({', '.join(sorted(extensions))})" if extensions else ""
-        raise WorkloadError(f"Dataset {dataset.name!r} has no input files{wanted}")
-    if len(keys) > MAX_INPUT_FILES:
-        raise WorkloadError(f"Dataset {dataset.name!r} has {len(keys)} files; a job takes at most {MAX_INPUT_FILES}")
-    return keys
+    return _filter_and_validate_keys(dataset, storage.list(dataset.storage_prefix), extensions)
 
 
 def pick(keys: list[str], seed: int, index: int, purpose: str) -> int:
@@ -140,14 +126,18 @@ MAX_FOLDER_FILES = 1_000
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
 
 
-def folder_files(storage, prefix: str, what: str) -> list[str]:
+def folder_files(
+    storage, prefix: str, what: str, *, exclude_prefixes: tuple[str, ...] = ()
+) -> list[str]:
     """Names of the files under ``prefix``, relative to it, sorted. They keep their names in the
     container, so each path segment must be plain (no "..", no odd characters). Hidden files and
-    folders (e.g. the ``.cache/`` of a downloaded Hugging Face snapshot) are left out."""
+    folders (e.g. the ``.cache/`` of a downloaded Hugging Face snapshot) and any ``exclude_prefixes``
+    (e.g. ``checkpoints/`` on a fine-tuned AI model) are left out."""
     names = sorted(
         name
         for name in (key[len(prefix) :] for key in storage.list(prefix))
         if not any(segment.startswith(".") and segment not in (".", "..") for segment in name.split("/"))
+        and not any(name.startswith(excluded) for excluded in exclude_prefixes)
     )
     if not names:
         raise WorkloadError(f"The {what} has no files")
