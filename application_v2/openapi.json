@@ -9703,6 +9703,217 @@
     ],
     "title": "WorkerType",
     "type": "string"
+   },
+   "WorkspaceCreateSchema": {
+    "properties": {
+     "expose_public_port": {
+      "default": false,
+      "title": "Expose Public Port",
+      "type": "boolean"
+     },
+     "gpu_count": {
+      "default": 1,
+      "maximum": 8.0,
+      "minimum": 0.0,
+      "title": "Gpu Count",
+      "type": "integer"
+     },
+     "home_volume_id": {
+      "anyOf": [
+       {
+        "maxLength": 128,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Home Volume Id"
+     },
+     "idle_timeout_seconds": {
+      "default": 1800,
+      "maximum": 86400.0,
+      "minimum": 60.0,
+      "title": "Idle Timeout Seconds",
+      "type": "integer"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/WorkspaceKind",
+      "default": "jupyter"
+     },
+     "project_id": {
+      "minimum": 1.0,
+      "title": "Project Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "project_id"
+    ],
+    "title": "WorkspaceCreateSchema",
+    "type": "object"
+   },
+   "WorkspaceCreatedSchema": {
+    "properties": {
+     "gpu_allocated": {
+      "title": "Gpu Allocated",
+      "type": "boolean"
+     },
+     "gpu_count": {
+      "title": "Gpu Count",
+      "type": "integer"
+     },
+     "home_volume_id": {
+      "title": "Home Volume Id",
+      "type": "string"
+     },
+     "idle_timeout_seconds": {
+      "title": "Idle Timeout Seconds",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_activity_at": {
+      "format": "date-time",
+      "title": "Last Activity At",
+      "type": "string"
+     },
+     "owner_user_id": {
+      "title": "Owner User Id",
+      "type": "integer"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
+     "proxy_auth_token": {
+      "title": "Proxy Auth Token",
+      "type": "string"
+     },
+     "proxy_path": {
+      "title": "Proxy Path",
+      "type": "string"
+     },
+     "state": {
+      "title": "State",
+      "type": "string"
+     },
+     "workspace_id": {
+      "title": "Workspace Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace_id",
+     "project_id",
+     "owner_user_id",
+     "kind",
+     "gpu_count",
+     "home_volume_id",
+     "proxy_path",
+     "idle_timeout_seconds",
+     "state",
+     "last_activity_at",
+     "gpu_allocated",
+     "proxy_auth_token"
+    ],
+    "title": "WorkspaceCreatedSchema",
+    "type": "object"
+   },
+   "WorkspaceFileSchema": {
+    "properties": {
+     "content": {
+      "default": "",
+      "title": "Content",
+      "type": "string"
+     },
+     "path": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "WorkspaceFileSchema",
+    "type": "object"
+   },
+   "WorkspaceKind": {
+    "enum": [
+     "jupyter",
+     "vscode",
+     "ssh"
+    ],
+    "title": "WorkspaceKind",
+    "type": "string"
+   },
+   "WorkspaceResponseSchema": {
+    "properties": {
+     "gpu_allocated": {
+      "title": "Gpu Allocated",
+      "type": "boolean"
+     },
+     "gpu_count": {
+      "title": "Gpu Count",
+      "type": "integer"
+     },
+     "home_volume_id": {
+      "title": "Home Volume Id",
+      "type": "string"
+     },
+     "idle_timeout_seconds": {
+      "title": "Idle Timeout Seconds",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_activity_at": {
+      "format": "date-time",
+      "title": "Last Activity At",
+      "type": "string"
+     },
+     "owner_user_id": {
+      "title": "Owner User Id",
+      "type": "integer"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
+     "proxy_path": {
+      "title": "Proxy Path",
+      "type": "string"
+     },
+     "state": {
+      "title": "State",
+      "type": "string"
+     },
+     "workspace_id": {
+      "title": "Workspace Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace_id",
+     "project_id",
+     "owner_user_id",
+     "kind",
+     "gpu_count",
+     "home_volume_id",
+     "proxy_path",
+     "idle_timeout_seconds",
+     "state",
+     "last_activity_at",
+     "gpu_allocated"
+    ],
+    "title": "WorkspaceResponseSchema",
+    "type": "object"
    }
   },
   "securitySchemes": {
@@ -21024,6 +21235,311 @@
     "summary": "List Workloads",
     "tags": [
      "jobs"
+    ]
+   }
+  },
+  "/workspaces": {
+   "get": {
+    "operationId": "list_workspaces_workspaces_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkspaceResponseSchema"
+         },
+         "title": "Response List Workspaces Workspaces Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Workspaces",
+    "tags": [
+     "workspaces"
+    ]
+   },
+   "post": {
+    "operationId": "create_workspace_workspaces_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkspaceCreateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceCreatedSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Create Workspace",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{workspace_id}/files": {
+   "get": {
+    "operationId": "read_workspace_file_workspaces__workspace_id__files_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace_id",
+      "required": true,
+      "schema": {
+       "title": "Workspace Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "title": "Path",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceFileSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Read Workspace File",
+    "tags": [
+     "workspaces"
+    ]
+   },
+   "put": {
+    "operationId": "save_workspace_file_workspaces__workspace_id__files_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace_id",
+      "required": true,
+      "schema": {
+       "title": "Workspace Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkspaceFileSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Save Workspace File",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{workspace_id}/reconnect": {
+   "post": {
+    "operationId": "reconnect_workspace_workspaces__workspace_id__reconnect_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace_id",
+      "required": true,
+      "schema": {
+       "title": "Workspace Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Reconnect Workspace",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{workspace_id}/terminate": {
+   "post": {
+    "operationId": "terminate_workspace_workspaces__workspace_id__terminate_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace_id",
+      "required": true,
+      "schema": {
+       "title": "Workspace Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Terminate Workspace",
+    "tags": [
+     "workspaces"
     ]
    }
   }

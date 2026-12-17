@@ -262,6 +262,7 @@ def create_app(  # noqa: PLR0915
     from xgpu.tenancy.api import router as tenancy_router
     from xgpu.endpoints.api import agent_router as endpoints_agent_router
     from xgpu.endpoints.api import router as endpoints_router
+    from xgpu.workspaces.api import router as workspaces_router
 
     for router in (
         identity_router,
@@ -286,6 +287,7 @@ def create_app(  # noqa: PLR0915
         plugins_router,
         mcp_router,
         telemetry_router,
+        workspaces_router,
         observability_router,
     ):
         app.include_router(router)
