@@ -119,3 +119,6 @@ The whole control plane runs locally with `docker compose up -d` from the repo r
   of `.importlinter`.
 - Do not weaken a CI gate (thresholds, severities, `.security/exceptions.json`) to make a PR pass
   without saying so in the PR.
+- Do not add a `# noqa: C901` / `PLR0911` / `PLR0912` / `PLR0915` to a function. The ones in the
+  code are the baseline from when ruff began checking function size and complexity
+  (`application_v2/ruff.toml`); split the function instead, and drop its noqa when you do.

@@ -84,7 +84,7 @@ def parse_manifest(raw: dict) -> PluginManifest:
         raise PluginContractError(issues) from exc
 
 
-def validate_manifest(
+def validate_manifest(  # noqa: C901, PLR0912
     manifest: PluginManifest,
     core_api_version: str = CORE_API_VERSION,
 ) -> list[ValidationIssue]:
@@ -257,7 +257,7 @@ def _find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
     return None
 
 
-def validate_manifest_set(
+def validate_manifest_set(  # noqa: C901, PLR0912
     manifests: Iterable[PluginManifest],
     core_api_version: str = CORE_API_VERSION,
 ) -> list[str]:

@@ -138,7 +138,7 @@ def _normalize_posix(path: str) -> str:
     return str(PurePosixPath(path))
 
 
-def validate_sandbox_request(request: SandboxRequest, profile: SandboxProfile = UNTRUSTED_WORKLOAD_PROFILE) -> None:
+def validate_sandbox_request(request: SandboxRequest, profile: SandboxProfile = UNTRUSTED_WORKLOAD_PROFILE) -> None:  # noqa: C901, PLR0912
     """Deterministically verify an execution spec against ``profile`` before launching any executor (CI10, CI11)."""
     violations: list[str] = []
 

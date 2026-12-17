@@ -229,7 +229,7 @@ if args.get("random_background") or HDRIS:
         tree.links.new(environment.outputs["Color"], background.inputs["Color"])
 
 
-def randomise(rng, index):
+def randomise(rng, index):  # noqa: C901
     """Object placement, material tints and background for one image (each only when enabled).
 
     Per object: yaw, then the scatter shift, then the drop's tumble and lift - a setting that is

@@ -14,7 +14,7 @@ from xgpu.telemetry.gpu_health import DeviceHealthSample
 from xgpu.telemetry.ports import LogRecord, TraceSpan
 
 
-def _unpack_any_value(val: Any) -> Any:
+def _unpack_any_value(val: Any) -> Any:  # noqa: PLR0911
     if not isinstance(val, dict):
         return val
     if "stringValue" in val:
@@ -155,7 +155,7 @@ _GPU_METRIC_MAP = {
 }
 
 
-def decode_otlp_metrics(
+def decode_otlp_metrics(  # noqa: C901
     payload: dict[str, Any], *, project_id: int | None
 ) -> dict[int, list[DeviceHealthSample]]:
     """Decode OTLP/HTTP JSON GPU/DCGM metrics grouped by ``server_id``."""

@@ -40,7 +40,7 @@ class AuditEventSchema(BaseModel):
     model_config = {"from_attributes": True}
 
 
-def _audit_query(
+def _audit_query(  # noqa: C901
     db: Session,
     principal: Principal,
     *,

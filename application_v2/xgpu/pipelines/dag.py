@@ -152,7 +152,7 @@ class DagPipelineRunner:
                 ready.append(spec)
         return ready
 
-    def run_all(
+    def run_all(  # noqa: C901
         self,
         executor: Callable[[DagStepSpec, dict[str, dict[str, Any]]], dict[str, Any]],
     ) -> dict[str, Any]:

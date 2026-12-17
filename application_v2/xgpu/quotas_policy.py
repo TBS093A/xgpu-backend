@@ -397,7 +397,7 @@ class ProjectQuotaUsage:
 # --- changing limits and reading them -----------------------------------------------------------
 
 
-def update_project_quota(
+def update_project_quota(  # noqa: C901
     db: Session,
     *,
     project_id: int,
