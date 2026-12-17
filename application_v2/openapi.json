@@ -6146,6 +6146,7 @@
     "type": "object"
    },
    "ProjectQuotaUpdateSchema": {
+    "description": "A limit left out keeps its value; a limit sent as null is lifted (no limit).",
     "properties": {
      "guaranteed_min_gpus": {
       "anyOf": [
