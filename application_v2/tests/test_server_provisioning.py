@@ -84,8 +84,29 @@ def test_mcp_core_tools_provision_server_and_poll(api):
 
     tl = api.client.post("/mcp", json={"id": 1, "method": "tools/list"}, headers=alice).json()
     names = [t["name"] for t in tl["result"]["tools"]]
+    assert "compute.list_servers" in names
     assert "compute.provision_server" in names
     assert "compute.get_server_provision" in names
+
+    # Scoped PAT with servers:read can list servers via both REST GET /servers and MCP compute.list_servers
+    pat = api.client.post(
+        "/tokens/pat",
+        json={"name": "srv-reader", "scopes": ["servers:read"], "expires_in_hours": 1},
+        headers=alice,
+    )
+    assert pat.status_code == 201, pat.text
+    pat_headers = {"Authorization": f"Bearer {pat.json()['token']}"}
+    rest_list = api.client.get("/servers", headers=pat_headers)
+    assert rest_list.status_code == 200, rest_list.text
+    assert [s["id"] for s in rest_list.json()["items"]] == [node["id"]]
+
+    mcp_list = api.client.post(
+        "/mcp",
+        json={"id": 10, "method": "tools/call", "params": {"name": "compute.list_servers", "arguments": {}}},
+        headers=pat_headers,
+    ).json()
+    assert "error" not in mcp_list, mcp_list
+    assert [s["id"] for s in mcp_list["result"]["structuredContent"]["items"]] == [node["id"]]
 
     call = api.client.post(
         "/mcp",

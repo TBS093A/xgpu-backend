@@ -14,7 +14,7 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 
 from xgpu.auth.principal import Principal
-from xgpu.authz.policy import AI_MODELS, visible
+from xgpu.authz.policy import AI_MODELS, SERVERS, visible
 from xgpu.catalog.huggingface import (
     HuggingFaceClient,
     get_huggingface_pull,
@@ -27,6 +27,7 @@ from xgpu.catalog.schemas import (
     HuggingFaceModelSummarySchema,
     HuggingFacePullCreateSchema,
 )
+from xgpu.compute.live import present_servers
 from xgpu.compute.provisioning import create_server_provision, get_server_provision
 from xgpu.compute.schemas import ServerProvisionCreateSchema, ServerProvisionResponseSchema
 from xgpu.errors import AccessDeniedError, InvalidInputError
@@ -207,6 +208,23 @@ def _handle_get_server_provision(
     return structured, f"Provision {row.id} on server #{row.server_id}: {row.status}"
 
 
+def _handle_list_servers(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    try:
+        limit = min(max(int(arguments.get("limit", 50)), 1), 200)
+    except (TypeError, ValueError):
+        raise InvalidInputError("Invalid integer argument for 'limit'") from None
+    rows = visible(db, principal, SERVERS).order_by(SERVERS.model.id.asc()).limit(limit).all()
+    items = [srv.model_dump(mode="json") for srv in present_servers(db, rows)]
+    return {"items": items, "count": len(items)}, f"Found {len(items)} compute node(s)"
+
+
 CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
     CoreMcpTool(
         name="catalog.search_huggingface_models",
@@ -291,6 +309,20 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
             },
         },
         handler=_handle_list_ai_models,
+    ),
+    CoreMcpTool(
+        name="compute.list_servers",
+        description="List compute nodes (GPU workers) visible to the caller with live status, GPUs, capabilities, and agent version.",
+        required_scopes=("servers:read",),
+        mode="sync",
+        mutating=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+        },
+        handler=_handle_list_servers,
     ),
     CoreMcpTool(
         name="compute.provision_server",
