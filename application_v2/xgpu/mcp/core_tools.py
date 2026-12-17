@@ -21,6 +21,8 @@ from xgpu.catalog.schemas import (
     AiModelResponseSchema,
     HuggingFacePullCreateSchema,
 )
+from xgpu.compute.provisioning import create_server_provision, get_server_provision
+from xgpu.compute.schemas import ServerProvisionCreateSchema, ServerProvisionResponseSchema
 from xgpu.errors import AccessDeniedError, InvalidInputError
 from xgpu.storage.base import Storage
 from xgpu.tenancy.service import require_project_access
@@ -126,6 +128,59 @@ def _handle_list_ai_models(
     return {"items": items, "count": len(items)}, f"Found {len(items)} AI model(s)"
 
 
+def _handle_provision_server(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    raw_server_id = arguments.get("server_id")
+    try:
+        server_id = int(raw_server_id)
+    except (TypeError, ValueError):
+        raise InvalidInputError("Missing or invalid integer argument 'server_id'") from None
+    payload = {k: v for k, v in arguments.items() if k != "server_id"}
+    try:
+        req = ServerProvisionCreateSchema.model_validate(payload)
+    except PydanticValidationError as exc:
+        raise InvalidInputError(str(exc)) from None
+    row = create_server_provision(
+        db,
+        principal,
+        server_id,
+        kind=req.kind,
+        preset=req.preset,
+        python_version=req.python_version,
+        torch_version=req.torch_version,
+        packages=req.packages,
+        image=req.image,
+        tools=req.tools,
+    )
+    structured = {
+        "provision": ServerProvisionResponseSchema.model_validate(row).model_dump(mode="json"),
+        "poll_url": f"/servers/provisions/{row.id}",
+    }
+    return structured, f"Queued {row.kind} provision {row.id} on server #{row.server_id} ({row.status})"
+
+
+def _handle_get_server_provision(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    provision_id = str(arguments.get("provision_id") or "").strip()
+    if not provision_id:
+        raise InvalidInputError("Missing required argument 'provision_id'")
+    row = get_server_provision(db, principal, provision_id)
+    structured = ServerProvisionResponseSchema.model_validate(row).model_dump(mode="json")
+    return structured, f"Provision {row.id} on server #{row.server_id}: {row.status}"
+
+
 CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
     CoreMcpTool(
         name="catalog.pull_huggingface_model",
@@ -191,6 +246,48 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
         },
         handler=_handle_list_ai_models,
     ),
+    CoreMcpTool(
+        name="compute.provision_server",
+        description=(
+            "Command a GPU node's agent to pre-install a managed Python AI runtime (uv + torch + packages), "
+            "pull a workload Docker image, or verify native host tools ahead of distributed jobs."
+        ),
+        required_scopes=("servers:write",),
+        mode="async",
+        mutating=True,
+        input_schema={
+            "type": "object",
+            "required": ["server_id"],
+            "properties": {
+                "server_id": {"type": "integer", "description": "Target compute node ID"},
+                "kind": {
+                    "type": "string",
+                    "enum": ["python_runtime", "docker_image", "verify_tools"],
+                    "default": "python_runtime",
+                },
+                "preset": {"type": "string", "enum": ["ai-default", "custom"], "default": "ai-default"},
+                "python_version": {"type": "string"},
+                "torch_version": {"type": "string"},
+                "packages": {"type": "array", "items": {"type": "string"}},
+                "image": {"type": "string"},
+                "tools": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        handler=_handle_provision_server,
+    ),
+    CoreMcpTool(
+        name="compute.get_server_provision",
+        description="Check the status, logs, and result of a node runtime provisioning directive.",
+        required_scopes=("servers:read",),
+        mode="sync",
+        mutating=False,
+        input_schema={
+            "type": "object",
+            "required": ["provision_id"],
+            "properties": {"provision_id": {"type": "string"}},
+        },
+        handler=_handle_get_server_provision,
+    ),
 )
 
 _CORE_TOOLS_BY_NAME: dict[str, CoreMcpTool] = {tool.name: tool for tool in CORE_MCP_TOOLS}
@@ -239,7 +336,10 @@ def invoke_core_tool(
     if missing:
         raise AccessDeniedError(f"Missing required scope(s): {', '.join(missing)}")
     structured, summary = tool.handler(db, principal, storage, hf_client, arguments, project_id)
-    is_error = bool(structured.get("pull", {}).get("status") == "FAILED")
+    is_error = bool(
+        structured.get("pull", {}).get("status") == "FAILED"
+        or structured.get("provision", {}).get("status") == "FAILED"
+    )
     return {
         "isError": is_error,
         "structuredContent": structured,
