@@ -109,7 +109,7 @@ def _restore_controller(sweep: Sweep) -> HpoStudyController:
     return ctrl
 
 
-def summary(sweep: Sweep) -> dict:
+def summary(sweep: Sweep) -> dict:  # noqa: C901
     """Every trial with its job, status and metric; the best trial by the objective."""
     objective = sweep.objective
     start_errors = (sweep.result or {}).get("start_errors", {})

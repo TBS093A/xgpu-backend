@@ -250,7 +250,7 @@ def _finish(pipeline: Pipeline, status: JobStatus, now: datetime, error: str | N
     pipeline.error = error
 
 
-def _advance_dag(db: Session, storage: Storage, pipeline: Pipeline, now: datetime) -> None:
+def _advance_dag(db: Session, storage: Storage, pipeline: Pipeline, now: datetime) -> None:  # noqa: C901, PLR0912, PLR0915
     """Reconcile a persistent DAG pipeline from DB state (restart-safe, fan-out & fan-in)."""
     steps = list(pipeline.steps)
     index_by_id = {s["id"]: i for i, s in enumerate(steps)}

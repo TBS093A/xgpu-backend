@@ -194,7 +194,7 @@ def decide_admission(
     return decision
 
 
-def verify_dispatch_admission(
+def verify_dispatch_admission(  # noqa: C901, PLR0912
     db: Session,
     *,
     project_id: int,

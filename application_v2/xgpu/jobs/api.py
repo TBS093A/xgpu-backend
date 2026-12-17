@@ -637,7 +637,7 @@ def job_outputs(
 
 
 @router.websocket("/jobs/{job_id}/events")
-async def job_events(websocket: WebSocket, job_id: str, token: str = Query(...)):
+async def job_events(websocket: WebSocket, job_id: str, token: str = Query(...)):  # noqa: PLR0911
     """Live job events. Enforces Principal scopes (jobs:read) and strict project tenant isolation (G01/G03)."""
     db = SessionLocal()
     try:

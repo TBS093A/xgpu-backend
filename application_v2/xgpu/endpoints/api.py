@@ -447,7 +447,7 @@ class EmbeddingsCreateSchema(BaseModel):
 
 
 @router.post("/v1/chat/completions")
-async def chat_completions(
+async def chat_completions(  # noqa: C901, PLR0915
     data: ChatCompletionCreateSchema,
     http_request: Request,
     response: Response,
@@ -481,7 +481,7 @@ async def chat_completions(
                 if service.cancel_request(cancel_db, request_id, utcnow()):
                     cancel_db.commit()
 
-        async def _sse_generator():
+        async def _sse_generator():  # noqa: C901
             sent = 0
             ttft_recorded = False
             finished = False

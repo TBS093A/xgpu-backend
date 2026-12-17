@@ -129,7 +129,7 @@ def _text_input(run, data):
     return _extract_prompt(data)
 
 
-def _answer_transformers_stream(run, data, name):
+def _answer_transformers_stream(run, data, name):  # noqa: C901
     from transformers import TextIteratorStreamer
 
     prompt = _text_input(run, data)
@@ -198,7 +198,7 @@ def _build_engine():
     return ("transformers", pipeline(PIPELINES[args["task"]], model=args["model"], device=device()))
 
 
-def _answer_vllm_step(engine, data, name):
+def _answer_vllm_step(engine, data, name):  # noqa: C901
     """True incremental token streaming & live cancellation via vLLM LLMEngine.step()."""
     from vllm import SamplingParams
 

@@ -101,7 +101,7 @@ def get_mcp_tools(
 
 
 @router.post("")
-def mcp_jsonrpc_endpoint(
+def mcp_jsonrpc_endpoint(  # noqa: PLR0911
     body: JsonRpcRequest,
     principal: Principal = Depends(require_principal()),
     db: Session = Depends(get_db),
