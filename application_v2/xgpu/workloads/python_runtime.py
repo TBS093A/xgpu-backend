@@ -24,18 +24,18 @@ AI_WORKLOAD_CAPABILITIES: tuple[str, ...] = (
     "diloco",
 )
 AI_PACKAGES: tuple[str, ...] = (
-    "transformers==4.46.3",
-    "tokenizers==0.20.3",
-    "diffusers==0.31.0",
-    "accelerate==1.1.1",
+    "transformers==5.5.4",
+    "tokenizers==0.22.2",
+    "diffusers==0.37.0",
+    "accelerate==1.15.0",
     "sentencepiece==0.2.0",
     "protobuf==5.28.3",
-    "safetensors==0.4.5",
+    "safetensors==0.7.0",
     "pillow==11.0.0",
-    "peft==0.13.2",
-    "bitsandbytes==0.44.1",
-    "datasets==3.1.0",
-    "trl==0.12.1",
+    "peft==0.18.1",
+    "bitsandbytes==0.49.2",
+    "datasets==4.8.0",
+    "trl==1.0.0",
 )
 
 

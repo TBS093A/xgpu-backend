@@ -17,6 +17,7 @@ import os
 import sys
 
 import torch
+import transformers
 from transformers import pipeline
 
 args = ARGS  # noqa: F821 - defined by the backend in front of this script
@@ -113,12 +114,12 @@ def _build_pipeline_and_call(task):
     if task in ("classification", "text-classification"):
         options["top_k"] = args["top_k"]
     target = device()
+    dtype_key = "dtype" if int(str(getattr(transformers, "__version__", "4")).split(".")[0]) >= 5 else "torch_dtype"
     pipe = pipeline(
         PIPELINES[task],
         model=args["model"],
         device=target,
-        torch_dtype=_select_dtype(target),
-        model_kwargs={"local_files_only": True},
+        model_kwargs={"local_files_only": True, dtype_key: _select_dtype(target)},
         **options,
     )
     tokenizer = getattr(pipe, "tokenizer", None)

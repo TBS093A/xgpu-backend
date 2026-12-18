@@ -1,13 +1,30 @@
-"""The replica gives a chat model its chat template; other models get the plain prompt.
+"""Unit tests for inference_scripts/serve.py pure helpers and InferenceServerParams.
 
-serve.py imports torch, so the text helpers are taken from its source and run on their own.
+serve.py imports torch/transformers, so pure helpers are extracted via AST and exercised
+without requiring a GPU runtime in unit test CI.
 """
 
 import ast
+import json
+import os
 from pathlib import Path
 
+import pytest
+
+from xgpu.workloads.inference_server import InferenceServerParams
+
 SERVE = Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "inference_scripts" / "serve.py"
-HELPERS = {"_extract_prompt", "_max_new_tokens", "_messages", "_text_input"}
+HELPERS = {
+    "_extract_prompt",
+    "_max_new_tokens",
+    "_messages",
+    "_text_input",
+    "_model_weight_bytes",
+    "_resolve_quantization",
+    "_is_multimodal_config",
+    "_generation_kwargs",
+}
+CONSTANTS = {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS", "AUTO_QUANT_VRAM_RATIO"}
 
 
 def _helpers() -> dict:
@@ -18,10 +35,10 @@ def _helpers() -> dict:
         if (isinstance(node, ast.FunctionDef) and node.name in HELPERS)
         or (
             isinstance(node, ast.Assign)
-            and any(getattr(t, "id", "") in {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS"} for t in node.targets)
+            and any(getattr(t, "id", "") in CONSTANTS for t in node.targets)
         )
     ]
-    namespace: dict = {}
+    namespace: dict = {"json": json, "os": os}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "serve.py", "exec"), namespace)
     return namespace
 
@@ -67,3 +84,78 @@ def test_max_new_tokens_reads_either_name_and_is_bounded():
     assert limit({}) == 1024
     assert limit({"max_tokens": 50}) == 50
     assert limit({"max_new_tokens": 10**6}) == 8192
+
+
+def test_resolve_quantization_auto_switches_to_4bit_when_weights_exceed_vram_budget():
+    resolve = _helpers()["_resolve_quantization"]
+    gib = 1024**3
+    # 15 GiB model on 5 GiB free VRAM budget -> 4bit NF4
+    assert resolve("auto", 0, 15 * gib, 5 * gib) == "4bit"
+    # 1 GiB model on 5 GiB free VRAM budget -> full precision (none)
+    assert resolve("auto", 0, 1 * gib, 5 * gib) == "none"
+    # Explicit overrides respected on CUDA
+    assert resolve("8bit", 0, 1 * gib, 5 * gib) == "8bit"
+    assert resolve("none", 0, 15 * gib, 5 * gib) == "none"
+    # CPU never uses bitsandbytes CUDA quantization
+    assert resolve("4bit", -1, 15 * gib, 0) == "none"
+    assert resolve("auto", -1, 15 * gib, 0) == "none"
+
+
+def test_is_multimodal_config_detects_vlm_and_ignores_text_only(tmp_path):
+    is_mm = _helpers()["_is_multimodal_config"]
+    gemma4 = tmp_path / "gemma4"
+    gemma4.mkdir()
+    (gemma4 / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "gemma4",
+                "architectures": ["Gemma4ForConditionalGeneration"],
+                "vision_config": {"hidden_size": 768},
+                "audio_config": {"hidden_size": 512},
+                "text_config": {"hidden_size": 2560},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert is_mm(str(gemma4)) is True
+
+    qwen = tmp_path / "qwen"
+    qwen.mkdir()
+    (qwen / "config.json").write_text(
+        json.dumps({"model_type": "qwen2", "architectures": ["Qwen2ForCausalLM"]}),
+        encoding="utf-8",
+    )
+    assert is_mm(str(qwen)) is False
+
+
+def test_generation_kwargs_handles_greedy_and_sampling():
+    gen = _helpers()["_generation_kwargs"]
+    assert gen({"temperature": 0.0, "max_new_tokens": 64}) == {"max_new_tokens": 64, "do_sample": False}
+    assert gen({"temperature": 0.7, "top_p": 0.9, "max_tokens": 128}) == {
+        "max_new_tokens": 128,
+        "do_sample": True,
+        "temperature": 0.7,
+        "top_p": 0.9,
+    }
+
+
+def test_model_weight_bytes_prefers_safetensors(tmp_path):
+    measure = _helpers()["_model_weight_bytes"]
+    (tmp_path / "model.safetensors").write_bytes(b"a" * 100)
+    (tmp_path / "pytorch_model.bin").write_bytes(b"b" * 250)
+    assert measure(str(tmp_path)) == 100
+
+
+def test_inference_server_params_defaults_and_validation():
+    params = InferenceServerParams(ai_model_id=4, task="text-generation")
+    assert params.quantization == "auto"
+    assert params.device_map == "auto"
+
+    custom = InferenceServerParams(
+        ai_model_id=4, task="text-generation", quantization="4bit", device_map="single"
+    )
+    assert custom.quantization == "4bit"
+    assert custom.device_map == "single"
+
+    with pytest.raises(ValueError):
+        InferenceServerParams(ai_model_id=4, task="text-generation", quantization="2bit")
