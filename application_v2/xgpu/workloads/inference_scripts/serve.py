@@ -416,6 +416,156 @@ def _build_vllm_engine():
         )
 
 
+def _plan_compute_first_device_map(units, vram_budget, task="text-generation"):
+    """Compute-first hybrid GPU/CPU device map for models exceeding single-GPU VRAM.
+
+    Oversized untied embedding tables (e.g. per-layer embeddings) and unused media
+    encoders are placed on CPU so quantized transformer layers fill GPU 0 first.
+    Returns ``None`` when the full model fits within ``vram_budget``.
+    """
+    if not units or vram_budget <= 0:
+        return None
+    gpu_limit = int(vram_budget * 0.88)
+    total_bytes = _dedup_unit_bytes(units)
+    if total_bytes <= gpu_limit:
+        return None
+
+    device_map = {}
+    remaining = gpu_limit
+    tied_device = None
+
+    # 1) Pin oversized untied embeddings & secondary media towers to CPU first.
+    deferred = []
+    for u in units:
+        is_big_embed = u["kind"] == "embedding" and not u.get("tied") and u["bytes"] > int(vram_budget * 0.30)
+        is_unused_media = u["kind"] == "media" and task == "text-generation"
+        if is_big_embed or is_unused_media:
+            device_map[u["name"]] = "cpu"
+        else:
+            deferred.append(u)
+
+    # 2) Pack tied embeddings/lm_head + small glue modules + decoder layers onto GPU 0.
+    priority = {"tied": 0, "other": 1, "layer": 2, "embedding": 3, "media": 4}
+    ordered = sorted(
+        deferred,
+        key=lambda u: (0 if u.get("tied") else priority.get(u["kind"], 3), u.get("order", 0)),
+    )
+    tied_charged = False
+    for u in ordered:
+        if u.get("tied"):
+            if tied_device is not None:
+                device_map[u["name"]] = tied_device
+                continue
+            cost = u["bytes"]
+            if cost <= remaining:
+                tied_device = 0
+                remaining -= cost
+                tied_charged = True
+            else:
+                tied_device = "cpu"
+            device_map[u["name"]] = tied_device
+            continue
+        cost = u["bytes"]
+        if cost <= remaining:
+            device_map[u["name"]] = 0
+            remaining -= cost
+        else:
+            device_map[u["name"]] = "cpu"
+    _ = tied_charged
+    return device_map
+
+
+def _dedup_unit_bytes(units):
+    total = 0
+    seen_tied = False
+    for u in units:
+        if u.get("tied"):
+            if seen_tied:
+                continue
+            seen_tied = True
+        total += u["bytes"]
+    return total
+
+
+def _estimate_module_bytes(module, quant, dtype_bytes, is_lm_head=False):
+    scale_linear = 0.28 if quant == "4bit" else (0.55 if quant == "8bit" else 1.0)
+    total = 0
+    for name, param in module.named_parameters():
+        raw = param.numel() * dtype_bytes
+        if scale_linear < 1.0 and not is_lm_head and param.ndim >= 2 and "embed" not in name and "norm" not in name:
+            total += int(raw * scale_linear)
+        else:
+            total += raw
+    for buf in module.buffers():
+        total += buf.numel() * max(1, buf.element_size())
+    return total
+
+
+def _collect_placement_units(model, quant, dtype_bytes, tie_embeddings):
+    no_split = set(getattr(model, "_no_split_modules", None) or ())
+    units = []
+
+    def _walk(mod, prefix):
+        cls_name = type(mod).__name__
+        low = prefix.lower()
+        leaf_name = prefix.rsplit(".", 1)[-1] if prefix else ""
+        if prefix and any(tok in leaf_name.lower() for tok in ("vision_tower", "audio_tower", "embed_vision", "embed_audio")):
+            units.append({"name": prefix, "bytes": _estimate_module_bytes(mod, quant, dtype_bytes), "kind": "media", "tied": False, "order": len(units)})
+            return
+        if prefix and cls_name in no_split:
+            units.append({"name": prefix, "bytes": _estimate_module_bytes(mod, quant, dtype_bytes), "kind": "layer", "tied": False, "order": len(units)})
+            return
+        children = list(mod.named_children())
+        if not children:
+            if not prefix:
+                return
+            is_embed = isinstance(mod, torch.nn.Embedding) or "embed" in leaf_name.lower()
+            is_lm_head = leaf_name == "lm_head"
+            is_tied = bool(tie_embeddings and (is_lm_head or leaf_name == "embed_tokens"))
+            kind = "embedding" if is_embed else ("other" if ("norm" in low or is_lm_head or "rotary" in low) else "other")
+            units.append({
+                "name": prefix,
+                "bytes": _estimate_module_bytes(mod, quant, dtype_bytes, is_lm_head=is_lm_head),
+                "kind": kind,
+                "tied": is_tied,
+                "order": len(units),
+            })
+            return
+        for pname, param in mod.named_parameters(recurse=False):
+            full = f"{prefix}.{pname}" if prefix else pname
+            units.append({"name": full, "bytes": param.numel() * dtype_bytes, "kind": "other", "tied": False, "order": len(units)})
+        for cname, child in children:
+            _walk(child, f"{prefix}.{cname}" if prefix else cname)
+
+    _walk(model, "")
+    return units
+
+
+def _infer_compute_first_device_map(model_cls, model_dir, quant, compute_dtype, vram_bytes, task):
+    try:
+        from accelerate import init_empty_weights
+        from transformers import AutoConfig
+
+        cfg = AutoConfig.from_pretrained(model_dir, local_files_only=True)
+        tie = bool(
+            getattr(cfg, "tie_word_embeddings", False)
+            or getattr(getattr(cfg, "text_config", None), "tie_word_embeddings", False)
+        )
+        dtype_bytes = 2 if compute_dtype in (torch.bfloat16, torch.float16) else 4
+        with init_empty_weights():
+            meta = model_cls.from_config(cfg)
+        units = _collect_placement_units(meta, quant, dtype_bytes, tie)
+        planned = _plan_compute_first_device_map(units, vram_bytes, task=task)
+        if planned is not None:
+            gpu_n = sum(1 for v in planned.values() if v == 0)
+            cpu_n = sum(1 for v in planned.values() if v == "cpu")
+            print(f"Compute-first device_map: gpu_units={gpu_n} cpu_units={cpu_n}", flush=True)
+        return planned
+    except Exception as exc:
+        print(f"Compute-first device_map skipped ({exc}); using accelerate auto", flush=True)
+        return None
+
+
 def _build_load_options(target_device, compute_dtype):
     vram_bytes = _gpu_vram_budget_bytes(0, float(args.get("gpu_memory_utilization", 0.90))) if target_device != -1 else 0
     weight_bytes = _model_weight_bytes(args["model"])
@@ -433,15 +583,26 @@ def _build_load_options(target_device, compute_dtype):
         model_kwargs["device_map"] = "auto"
         model_kwargs["max_memory"] = _max_memory_map(float(args.get("gpu_memory_utilization", 0.90)))
         model_kwargs["offload_folder"] = tempfile.mkdtemp(prefix="xgpu-offload-")
+        model_kwargs["offload_buffers"] = True
     print(
         f"Loading model: weights={weight_bytes / (1024**3):.2f}GiB vram_budget={vram_bytes / (1024**3):.2f}GiB "
         f"quant={quant} device_map={'auto' if use_device_map else target_device} dtype={compute_dtype}",
         flush=True,
     )
-    return model_kwargs, use_device_map
+    return model_kwargs, use_device_map, quant, vram_bytes, weight_bytes
 
 
-def _build_multimodal_engine(target_device, model_kwargs, use_device_map):
+def _log_device_map_summary(model):
+    dmap = getattr(model, "hf_device_map", None)
+    if not isinstance(dmap, dict):
+        return
+    gpu_n = sum(1 for v in dmap.values() if isinstance(v, int) or str(v).startswith("cuda"))
+    cpu_n = sum(1 for v in dmap.values() if str(v) in ("cpu", "disk"))
+    alloc_gib = (torch.cuda.memory_allocated(0) / (1024**3)) if torch.cuda.is_available() else 0.0
+    print(f"Loaded device_map: gpu_modules={gpu_n} cpu_modules={cpu_n} cuda_alloc={alloc_gib:.2f}GiB", flush=True)
+
+
+def _build_multimodal_engine(target_device, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes):
     from transformers import AutoModelForImageTextToText, AutoProcessor, AutoTokenizer
 
     try:
@@ -449,10 +610,19 @@ def _build_multimodal_engine(target_device, model_kwargs, use_device_map):
     except ImportError as exc:
         print(f"AutoProcessor fallback to AutoTokenizer ({exc})", flush=True)
         processor = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
+    if use_device_map and vram_bytes > 0 and weight_bytes > vram_bytes:
+        planned = _infer_compute_first_device_map(
+            AutoModelForImageTextToText, args["model"], quant, compute_dtype, vram_bytes, args["task"]
+        )
+        if planned is not None:
+            model_kwargs = dict(model_kwargs)
+            model_kwargs["device_map"] = planned
+            model_kwargs.pop("max_memory", None)
     model = AutoModelForImageTextToText.from_pretrained(args["model"], **model_kwargs)
     if not use_device_map and target_device != -1:
         model = model.to(f"cuda:{target_device}")
     model.eval()
+    _log_device_map_summary(model)
     return ("multimodal", (model, processor))
 
 
@@ -462,9 +632,9 @@ def _build_engine():
         return _build_vllm_engine()
     target = device()
     compute_dtype = _select_dtype(target)
-    model_kwargs, use_device_map = _build_load_options(target, compute_dtype)
+    model_kwargs, use_device_map, quant, vram_bytes, weight_bytes = _build_load_options(target, compute_dtype)
     if args["task"] == "text-generation" and _is_multimodal_config(args["model"]):
-        return _build_multimodal_engine(target, model_kwargs, use_device_map)
+        return _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
     pipe_kwargs = {
         "model": args["model"],
         "model_kwargs": model_kwargs,
@@ -480,7 +650,7 @@ def _build_engine():
         if args["task"] == "text-generation":
             if use_device_map:
                 model_kwargs["device_map"] = "auto"
-            return _build_multimodal_engine(target, model_kwargs, use_device_map)
+            return _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
         raise
 
 

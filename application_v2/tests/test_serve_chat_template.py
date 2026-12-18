@@ -23,6 +23,8 @@ HELPERS = {
     "_resolve_quantization",
     "_is_multimodal_config",
     "_generation_kwargs",
+    "_plan_compute_first_device_map",
+    "_dedup_unit_bytes",
 }
 CONSTANTS = {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS", "AUTO_QUANT_VRAM_RATIO"}
 
@@ -159,3 +161,41 @@ def test_inference_server_params_defaults_and_validation():
 
     with pytest.raises(ValueError):
         InferenceServerParams(ai_model_id=4, task="text-generation", quantization="2bit")
+
+
+def test_compute_first_device_map_pins_oversized_embeddings_and_media_to_cpu_and_packs_layers_on_gpu():
+    plan = _helpers()["_plan_compute_first_device_map"]
+    gib = 1024**3
+    units = [
+        {"name": "model.language_model.embed_tokens", "bytes": int(1.25 * gib), "kind": "embedding", "tied": True, "order": 0},
+        {"name": "model.language_model.embed_tokens_per_layer", "bytes": int(5.25 * gib), "kind": "embedding", "tied": False, "order": 1},
+        {"name": "model.vision_tower", "bytes": int(0.8 * gib), "kind": "media", "tied": False, "order": 2},
+        {"name": "model.audio_tower", "bytes": int(0.4 * gib), "kind": "media", "tied": False, "order": 3},
+        *[
+            {"name": f"model.language_model.layers.{i}", "bytes": int(0.055 * gib), "kind": "layer", "tied": False, "order": 10 + i}
+            for i in range(42)
+        ],
+        {"name": "model.language_model.norm", "bytes": 10240, "kind": "other", "tied": False, "order": 100},
+        {"name": "lm_head", "bytes": int(1.25 * gib), "kind": "other", "tied": True, "order": 101},
+    ]
+    dmap = plan(units, int(4.4 * gib), task="text-generation")
+    assert dmap is not None
+    # Huge untied PLE embedding + unused vision/audio towers go to CPU
+    assert dmap["model.language_model.embed_tokens_per_layer"] == "cpu"
+    assert dmap["model.vision_tower"] == "cpu"
+    assert dmap["model.audio_tower"] == "cpu"
+    # Tied embed_tokens + lm_head share GPU 0, and ALL 42 quantized transformer layers fit on GPU 0!
+    assert dmap["model.language_model.embed_tokens"] == 0
+    assert dmap["lm_head"] == 0
+    assert all(dmap[f"model.language_model.layers.{i}"] == 0 for i in range(42))
+
+
+def test_compute_first_device_map_returns_none_when_full_model_fits_vram():
+    plan = _helpers()["_plan_compute_first_device_map"]
+    gib = 1024**3
+    units = [
+        {"name": "embed_tokens", "bytes": int(0.3 * gib), "kind": "embedding", "tied": True, "order": 0},
+        {"name": "layers.0", "bytes": int(0.5 * gib), "kind": "layer", "tied": False, "order": 1},
+        {"name": "lm_head", "bytes": int(0.3 * gib), "kind": "other", "tied": True, "order": 2},
+    ]
+    assert plan(units, int(4.4 * gib), task="text-generation") is None
