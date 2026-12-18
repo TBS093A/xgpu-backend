@@ -141,7 +141,7 @@ class InvokeSchema(BaseModel):
     input: dict[str, Any] = Field(
         description="e.g. {'prompt': ...}, {'text': ...} or {'image_base64': ...}"
     )
-    wait_seconds: float = Field(default=20, ge=0, le=60)
+    wait_seconds: float = Field(default=60, ge=0, le=180)
     routing_key: str | None = Field(default=None, max_length=128)
 
     @field_validator("input")
@@ -433,9 +433,9 @@ class ChatCompletionCreateSchema(BaseModel):
     model: str = Field(min_length=1, max_length=200, description="Endpoint id or readable endpoint name")
     messages: list[ChatMessageSchema] = Field(min_length=1, max_length=256)
     stream: bool = False
-    max_tokens: int = Field(default=256, ge=1, le=4096)
+    max_tokens: int = Field(default=1024, ge=1, le=8192)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    wait_seconds: float = Field(default=30.0, ge=0.0, le=120.0)
+    wait_seconds: float = Field(default=60.0, ge=0.0, le=180.0)
     routing_key: str | None = Field(default=None, max_length=128)
 
 

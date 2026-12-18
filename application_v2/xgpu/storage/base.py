@@ -32,6 +32,9 @@ class Storage(Protocol):
     def sizes(self, prefix: str) -> dict[str, int]:
         """Size in bytes of every object under ``prefix``, by key."""
 
+    def fingerprints(self, prefix: str) -> dict[str, str]:
+        """Stable version/content fingerprint per object under ``prefix`` (for agent-local input caching)."""
+
     def delete_prefix(self, prefix: str) -> None:
         """Remove every object under ``prefix``."""
 
@@ -115,6 +118,9 @@ class FakeStorage:
     def sizes(self, prefix: str) -> dict[str, int]:
         return {key: len(self.contents.get(key, b"")) for key in self.list(prefix)}
 
+    def fingerprints(self, prefix: str) -> dict[str, str]:
+        return {key: f"v{self.versions.get(key, 0)}:{len(self.contents.get(key, b''))}:{self.sha256(key)}" for key in self.list(prefix)}
+
     def delete_prefix(self, prefix: str) -> None:
         for key in list(self.objects):
             if key.startswith(prefix):
@@ -182,6 +188,10 @@ class MinioStorage:
     def sizes(self, prefix: str) -> dict[str, int]:
         objects = self._client.list_objects(self._bucket, prefix=prefix, recursive=True)
         return {obj.object_name: obj.size for obj in objects}
+
+    def fingerprints(self, prefix: str) -> dict[str, str]:
+        objects = self._client.list_objects(self._bucket, prefix=prefix, recursive=True)
+        return {obj.object_name: f"{obj.etag or ''}:{obj.size or 0}" for obj in objects}
 
     @staticmethod
     def _raise_if_missing(key: str, exc: Exception) -> None:

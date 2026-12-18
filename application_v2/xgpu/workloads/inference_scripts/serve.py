@@ -32,7 +32,8 @@ PIPELINES = {
     "ocr": "image-to-text",
     "classification": "image-classification",
 }
-MAX_NEW_TOKENS = 1024
+DEFAULT_NEW_TOKENS = 1024
+MAX_NEW_TOKENS = 8192
 MAX_TOP_K = 20
 
 
@@ -109,7 +110,12 @@ def _extract_prompt(data):
 
 
 def _max_new_tokens(data):
-    return max(1, min(int(data.get("max_new_tokens") or data.get("max_tokens") or 128), MAX_NEW_TOKENS))
+    raw = data.get("max_new_tokens")
+    if raw is None:
+        raw = data.get("max_tokens")
+    if raw is None:
+        raw = DEFAULT_NEW_TOKENS
+    return max(1, min(int(raw), MAX_NEW_TOKENS))
 
 
 def _messages(data):
@@ -223,7 +229,7 @@ def _answer_vllm_step(engine, data, name):  # noqa: C901
     from vllm import SamplingParams
 
     prompt = _extract_prompt(data)
-    tokens = max(1, min(int(data.get("max_new_tokens") or data.get("max_tokens") or 128), MAX_NEW_TOKENS))
+    tokens = _max_new_tokens(data)
     temp = float(data.get("temperature", 0.7))
     stream = bool(data.get("stream", False))
     req_id = name[:-5] if name.endswith(".json") else name
@@ -262,7 +268,7 @@ def _answer_vllm(engine, data, name):
     from vllm import SamplingParams
 
     prompt = _extract_prompt(data)
-    tokens = max(1, min(int(data.get("max_new_tokens") or data.get("max_tokens") or 128), MAX_NEW_TOKENS))
+    tokens = _max_new_tokens(data)
     temp = float(data.get("temperature", 0.7))
     stream = bool(data.get("stream", False))
     outputs = engine.generate([prompt], SamplingParams(max_tokens=tokens, temperature=temp))

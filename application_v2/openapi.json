@@ -1188,8 +1188,8 @@
    "ChatCompletionCreateSchema": {
     "properties": {
      "max_tokens": {
-      "default": 256,
-      "maximum": 4096.0,
+      "default": 1024,
+      "maximum": 8192.0,
       "minimum": 1.0,
       "title": "Max Tokens",
       "type": "integer"
@@ -1235,8 +1235,8 @@
       "type": "number"
      },
      "wait_seconds": {
-      "default": 30.0,
-      "maximum": 120.0,
+      "default": 60.0,
+      "maximum": 180.0,
       "minimum": 0.0,
       "title": "Wait Seconds",
       "type": "number"
@@ -3601,8 +3601,8 @@
       "title": "Routing Key"
      },
      "wait_seconds": {
-      "default": 20,
-      "maximum": 60.0,
+      "default": 60,
+      "maximum": 180.0,
       "minimum": 0.0,
       "title": "Wait Seconds",
       "type": "number"
