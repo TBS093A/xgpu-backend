@@ -12,6 +12,7 @@ Sealed datasets never change, so the frozen keys stay valid for every attempt an
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
 import random
 import re
@@ -149,9 +150,24 @@ def folder_files(
     return names
 
 
-def folder_inputs(storage, prefix: str, names: list[str], directory: str) -> list[dict[str, str]]:
-    """``Assignment.inputs`` recreating the folder under ``directory``."""
-    return [{"url": storage.presign_get(prefix + name), "path": f"{directory}/{name}"} for name in names]
+def folder_inputs(
+    storage, prefix: str, names: list[str], directory: str, *, cacheable: bool = True
+) -> list[dict[str, str]]:
+    """``Assignment.inputs`` recreating the folder under ``directory``.
+
+    When ``cacheable`` is true (default for AI model snapshots and code datasets), attaches a
+    deterministic 64-hex ``cache_key`` derived from the object key and storage fingerprint (ETag +
+    size on S3/MinIO) so agents reuse large model weights from local disk without re-downloading.
+    """
+    fps = storage.fingerprints(prefix) if cacheable and hasattr(storage, "fingerprints") else {}
+    items: list[dict[str, str]] = []
+    for name in names:
+        key = prefix + name
+        entry: dict[str, str] = {"url": storage.presign_get(key), "path": f"{directory}/{name}"}
+        if fp := fps.get(key):
+            entry["cache_key"] = hashlib.sha256(f"{key}:{fp}".encode("utf-8")).hexdigest()
+        items.append(entry)
+    return items
 
 
 # --- checkpoints of an earlier attempt (long runs that resume) ------------------------------------
@@ -181,12 +197,14 @@ def resume_inputs(storage, output_prefix: str) -> list[dict[str, str]]:
             return []  # only partial/uncommitted generations exist: never resume from corrupt state
         _manifest, gen_prefix, shard_rel_paths = selected
         names = sorted([*shard_rel_paths, MANIFEST_FILENAME])
-        return folder_inputs(storage, gen_prefix, names, RESUME_DIR)
+        return folder_inputs(storage, gen_prefix, names, RESUME_DIR, cacheable=False)
 
     prefix = f"{output_prefix}{CHECKPOINTS}/"
     if not storage.list(prefix):
         return []
     try:
-        return folder_inputs(storage, prefix, folder_files(storage, prefix, "checkpoint folder"), RESUME_DIR)
+        return folder_inputs(
+            storage, prefix, folder_files(storage, prefix, "checkpoint folder"), RESUME_DIR, cacheable=False
+        )
     except WorkloadError:
         return []
