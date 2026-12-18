@@ -24,6 +24,8 @@ AI_WORKLOAD_CAPABILITIES: tuple[str, ...] = (
     "diloco",
 )
 AI_PACKAGES: tuple[str, ...] = (
+    "torchvision==0.20.1",
+    "torchaudio==2.5.1",
     "transformers==5.5.4",
     "tokenizers==0.22.2",
     "diffusers==0.37.0",

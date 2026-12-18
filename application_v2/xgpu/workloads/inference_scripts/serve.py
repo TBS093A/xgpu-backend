@@ -345,10 +345,13 @@ def _prepare_multimodal_inputs(processor, model, data):
             "content": [{"type": "image"}, {"type": "text", "text": last["content"]}],
         }
     prompt_text = _apply_processor_template(processor, msgs, bool(data.get("enable_thinking", False)))
-    proc_kwargs = {"text": [prompt_text], "return_tensors": "pt"}
-    if images:
-        proc_kwargs["images"] = images
-    inputs = processor(**proc_kwargs)
+    if hasattr(processor, "image_processor") or hasattr(processor, "feature_extractor"):
+        proc_kwargs = {"text": [prompt_text], "return_tensors": "pt"}
+        if images:
+            proc_kwargs["images"] = images
+        inputs = processor(**proc_kwargs)
+    else:
+        inputs = processor(prompt_text, return_tensors="pt")
     target_dev = _model_input_device(model)
     return {k: (v.to(target_dev) if hasattr(v, "to") else v) for k, v in inputs.items()}
 
@@ -439,9 +442,13 @@ def _build_load_options(target_device, compute_dtype):
 
 
 def _build_multimodal_engine(target_device, model_kwargs, use_device_map):
-    from transformers import AutoModelForImageTextToText, AutoProcessor
+    from transformers import AutoModelForImageTextToText, AutoProcessor, AutoTokenizer
 
-    processor = AutoProcessor.from_pretrained(args["model"], local_files_only=True)
+    try:
+        processor = AutoProcessor.from_pretrained(args["model"], local_files_only=True)
+    except ImportError as exc:
+        print(f"AutoProcessor fallback to AutoTokenizer ({exc})", flush=True)
+        processor = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
     model = AutoModelForImageTextToText.from_pretrained(args["model"], **model_kwargs)
     if not use_device_map and target_device != -1:
         model = model.to(f"cuda:{target_device}")
