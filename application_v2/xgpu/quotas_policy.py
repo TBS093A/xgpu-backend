@@ -145,11 +145,9 @@ def configured_quota(db: Session, project_id: int, *, lock: bool = False) -> Pro
 def _get_or_create_quota_locked(db: Session, project_id: int) -> ProjectResourceQuota:
     quota = configured_quota(db, project_id, lock=True)
     if quota is None:
-        quota = ProjectResourceQuota(project_id=project_id, updated_at=utcnow())
+        quota = ProjectResourceQuota(project_id=project_id)
         db.add(quota)
-        db.flush()
-        quota = configured_quota(db, project_id, lock=True)
-        assert quota is not None
+        db.flush()  # the new row is this transaction's until it commits: no lock needed
     return quota
 
 
@@ -166,15 +164,18 @@ def _within(amount: float, limit: float | None, *, tolerance: float = 0.0) -> bo
     return limit is None or amount <= limit + tolerance
 
 
-def _aggregate_reservations(db: Session, project_id: int) -> dict[str, dict[str, float | int]]:
-    """Admitted jobs, split into running (``used``) and waiting to start (``reserved``)."""
+def _aggregate_reservations(db: Session, project_id: int) -> tuple[int, dict[str, float | int]]:
+    """Admitted jobs: how many are running, and what the ones waiting to start need.
+
+    What running jobs hold is what their attempts hold (``held_resources``), not their reservation.
+    """
     rows = (
         db.query(
             ProjectQuotaReservation.is_running,
-            func.count(ProjectQuotaReservation.id),
-            func.coalesce(func.sum(ProjectQuotaReservation.gpus), 0),
-            func.coalesce(func.sum(ProjectQuotaReservation.cpu_cores), 0.0),
-            func.coalesce(func.sum(ProjectQuotaReservation.ram_mb), 0),
+            func.count(),
+            func.sum(ProjectQuotaReservation.gpus),
+            func.sum(ProjectQuotaReservation.cpu_cores),
+            func.sum(ProjectQuotaReservation.ram_mb),
         )
         .filter(
             ProjectQuotaReservation.project_id == project_id,
@@ -183,15 +184,14 @@ def _aggregate_reservations(db: Session, project_id: int) -> dict[str, dict[str,
         .group_by(ProjectQuotaReservation.is_running)
         .all()
     )
-    used = {"jobs": 0, "gpus": 0, "cpu_cores": 0.0, "ram_mb": 0}
-    reserved = {"jobs": 0, "gpus": 0, "cpu_cores": 0.0, "ram_mb": 0}
-    for is_running, cnt, gpus, cpu, ram in rows:
-        target = used if is_running else reserved
-        target["jobs"] += int(cnt)
-        target["gpus"] += int(gpus)
-        target["cpu_cores"] += float(cpu)
-        target["ram_mb"] += int(ram)
-    return {"used": used, "reserved": reserved}
+    running_jobs = 0
+    waiting = {"jobs": 0, "gpus": 0, "cpu_cores": 0.0, "ram_mb": 0}
+    for is_running, jobs, gpus, cpu, ram in rows:  # one row per value; its sums are never NULL
+        if is_running:
+            running_jobs = int(jobs)
+        else:
+            waiting = {"jobs": int(jobs), "gpus": int(gpus), "cpu_cores": float(cpu), "ram_mb": int(ram)}
+    return running_jobs, waiting
 
 
 # --- at submit ----------------------------------------------------------------------------------
@@ -223,8 +223,8 @@ def reserve_project_quota(
     if existing is not None:
         return existing
 
-    agg = _aggregate_reservations(db, project_id)
-    total_jobs = int(agg["used"]["jobs"]) + int(agg["reserved"]["jobs"])
+    running_jobs, waiting = _aggregate_reservations(db, project_id)
+    total_jobs = running_jobs + int(waiting["jobs"])
     if not _within(total_jobs + 1, quota.max_concurrent_jobs):
         raise QuotaExceededError(
             f"Project {project_id} concurrent jobs quota exceeded ({total_jobs + 1} > {quota.max_concurrent_jobs})",
@@ -266,8 +266,6 @@ def reserve_project_quota(
         cpu_cores=demand.cpu_cores,
         ram_mb=demand.ram_mb,
         is_running=is_running,
-        active=True,
-        created_at=utcnow(),
     )
     db.add(res)
     db.flush()
@@ -354,7 +352,7 @@ class ProjectQuotaUsage:
         self.held = held_resources(db, self.limits)
 
     def allows(self, project_id: int | None, demand: QuotaDemand) -> bool:
-        quota = self.limits.get(project_id) if project_id is not None else None
+        quota = self.limits.get(project_id)  # None for a job outside any project, too
         if quota is None:
             return True
         held = self.held[project_id]
@@ -463,8 +461,7 @@ def quota_summary(db: Session, project_id: int) -> dict[str, Any]:
     """Limits, use and what is left. Without a configured quota, ``limit`` and ``available`` are None."""
     quota = configured_quota(db, project_id)
     held = held_resources(db, [project_id])[project_id]
-    agg = _aggregate_reservations(db, project_id)
-    used_jobs, reserved = int(agg["used"]["jobs"]), agg["reserved"]
+    used_jobs, reserved = _aggregate_reservations(db, project_id)
     used_hours = float(quota.used_gpu_hours) if quota is not None else 0.0
     summary: dict[str, Any] = {
         "project_id": project_id,
