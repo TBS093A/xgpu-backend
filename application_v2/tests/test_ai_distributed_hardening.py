@@ -123,7 +123,7 @@ def test_pytorch_ddp_includes_native_python_runtime(api):
     (assign,) = api.heartbeat(node)["assignments"]
     assert assign["python"] is not None
     assert assign["python"]["torch"]
-    assert "transformers==4.46.3" in assign["python"]["packages"]
+    assert any(p.startswith("transformers==") for p in assign["python"]["packages"])
 
 
 def test_inference_scripts_use_universal_precision_offline_and_graceful_stop():

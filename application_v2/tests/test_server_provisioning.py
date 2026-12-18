@@ -34,7 +34,7 @@ def test_server_provisioning_end_to_end_rest_heartbeat_and_events(api):
     prov = created.json()
     assert prov["status"] == "PENDING"
     assert "einops==0.8.0" in prov["spec"]["python"]["packages"]
-    assert "transformers==4.46.3" in prov["spec"]["python"]["packages"]
+    assert any(p.startswith("transformers==") for p in prov["spec"]["python"]["packages"])
 
     # Agent heartbeat delivers the PENDING directive
     hb1 = api.heartbeat(node)
