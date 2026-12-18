@@ -183,11 +183,25 @@ class MinioStorage:
         objects = self._client.list_objects(self._bucket, prefix=prefix, recursive=True)
         return {obj.object_name: obj.size for obj in objects}
 
+    @staticmethod
+    def _raise_if_missing(key: str, exc: Exception) -> None:
+        if getattr(exc, "code", None) in {"NoSuchKey", "NoSuchObject", "NoSuchBucket", "NotFound"}:
+            raise FileNotFoundError(key) from exc
+        raise exc
+
     def read(self, key: str, max_bytes: int) -> bytes:
-        size = self._client.stat_object(self._bucket, key).size
+        from minio.error import S3Error
+
+        try:
+            size = self._client.stat_object(self._bucket, key).size
+        except S3Error as exc:
+            self._raise_if_missing(key, exc)
         if size > max_bytes:
             raise ValueError(f"{key} is larger than {max_bytes} bytes")
-        response = self._client.get_object(self._bucket, key)
+        try:
+            response = self._client.get_object(self._bucket, key)
+        except S3Error as exc:
+            self._raise_if_missing(key, exc)
         try:
             return response.read()
         finally:
@@ -210,15 +224,24 @@ class MinioStorage:
 
     def copy(self, src_key: str, dst_key: str) -> str | None:
         from minio.commonconfig import CopySource
+        from minio.error import S3Error
 
-        result = self._client.copy_object(self._bucket, dst_key, CopySource(self._bucket, src_key))
+        try:
+            result = self._client.copy_object(self._bucket, dst_key, CopySource(self._bucket, src_key))
+        except S3Error as exc:
+            self._raise_if_missing(src_key, exc)
         return getattr(result, "version_id", None) or getattr(result, "etag", None)
 
     def sha256(self, key: str) -> str:
         import hashlib
 
+        from minio.error import S3Error
+
         digest = hashlib.sha256()
-        response = self._client.get_object(self._bucket, key)
+        try:
+            response = self._client.get_object(self._bucket, key)
+        except S3Error as exc:
+            self._raise_if_missing(key, exc)
         try:
             for chunk in response.stream(65_536):
                 digest.update(chunk)
