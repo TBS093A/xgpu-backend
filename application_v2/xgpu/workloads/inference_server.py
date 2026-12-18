@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 
@@ -53,6 +54,22 @@ class InferenceServerParams(AiModelParams):
     )
     tensor_parallel_size: int = Field(default=1, ge=1, le=16)
     gpu_memory_utilization: float = Field(default=0.90, gt=0.1, le=0.98)
+    quantization: Literal["auto", "none", "4bit", "8bit"] = Field(
+        default="auto",
+        description=(
+            "Weight quantization for transformers runtime: "
+            "'auto' enables 4-bit NF4 when weights exceed GPU VRAM budget, "
+            "'none' keeps native bf16/fp16, '4bit'/'8bit' force bitsandbytes."
+        ),
+    )
+    device_map: Literal["auto", "single"] = Field(
+        default="auto",
+        description=(
+            "Model placement for transformers runtime: "
+            "'auto' allows multi-GPU/CPU RAM offload via accelerate when needed; "
+            "'single' pins all weights to one device."
+        ),
+    )
     endpoint_id: str | None = Field(default=None, description="Set by the platform")
     revision_id: str | None = Field(default=None, description="Set by the platform")
 
@@ -109,6 +126,8 @@ class InferenceServer(AiModelWorkload):
             "runtime": params.runtime,
             "tensor_parallel_size": params.tensor_parallel_size,
             "gpu_memory_utilization": params.gpu_memory_utilization,
+            "quantization": params.quantization,
+            "device_map": params.device_map,
             "model": MODEL_DIR,
             "device": params.device.value,
             "requests": REQUESTS_DIR,

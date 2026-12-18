@@ -17,6 +17,7 @@ import sys
 from datetime import datetime, timezone
 
 import torch
+import transformers
 from peft import LoraConfig, get_peft_model
 from transformers import (
     AutoModelForCausalLM,
@@ -362,7 +363,8 @@ def _build_dpo_trainer(model, tokenizer, train_pairs, eval_pairs, *, common_kwar
 
 
 def _load_model(target: str, compute_dtype: torch.dtype):
-    options: dict = {"local_files_only": True, "torch_dtype": compute_dtype}
+    dtype_key = "dtype" if int(str(getattr(transformers, "__version__", "4")).split(".")[0]) >= 5 else "torch_dtype"
+    options: dict = {"local_files_only": True, dtype_key: compute_dtype}
     if args["load_in_4bit"]:
         from transformers import BitsAndBytesConfig
 
