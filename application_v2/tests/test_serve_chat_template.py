@@ -16,7 +16,10 @@ def _helpers() -> dict:
         node
         for node in tree.body
         if (isinstance(node, ast.FunctionDef) and node.name in HELPERS)
-        or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "MAX_NEW_TOKENS" for t in node.targets))
+        or (
+            isinstance(node, ast.Assign)
+            and any(getattr(t, "id", "") in {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS"} for t in node.targets)
+        )
     ]
     namespace: dict = {}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "serve.py", "exec"), namespace)
@@ -61,6 +64,6 @@ def test_a_model_without_a_chat_template_gets_the_plain_prompt():
 
 def test_max_new_tokens_reads_either_name_and_is_bounded():
     limit = _helpers()["_max_new_tokens"]
-    assert limit({}) == 128
+    assert limit({}) == 1024
     assert limit({"max_tokens": 50}) == 50
-    assert limit({"max_new_tokens": 10**6}) == 1024
+    assert limit({"max_new_tokens": 10**6}) == 8192
