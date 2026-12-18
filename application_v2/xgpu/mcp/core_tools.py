@@ -6,6 +6,7 @@ Each core tool delegates directly to the exact same hexagonal domain service as 
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -14,7 +15,7 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 
 from xgpu.auth.principal import Principal
-from xgpu.authz.policy import AI_MODELS, SERVERS, visible
+from xgpu.authz.policy import AI_MODELS, ENDPOINTS, SERVERS, can_edit, can_read, visible
 from xgpu.catalog.huggingface import (
     HuggingFaceClient,
     get_huggingface_pull,
@@ -27,12 +28,18 @@ from xgpu.catalog.schemas import (
     HuggingFaceModelSummarySchema,
     HuggingFacePullCreateSchema,
 )
+from xgpu.clock import utcnow
 from xgpu.compute.live import present_servers
 from xgpu.compute.provisioning import create_server_provision, get_server_provision
 from xgpu.compute.schemas import ServerProvisionCreateSchema, ServerProvisionResponseSchema
-from xgpu.errors import AccessDeniedError, InvalidInputError
+from xgpu.config import get_settings
+from xgpu.endpoints import service as endpoints_service
+from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, InferenceEndpoint
+from xgpu.errors import AccessDeniedError, InvalidInputError, NotFoundError
+from xgpu.identity.models import User
 from xgpu.storage.base import Storage
 from xgpu.tenancy.service import require_project_access
+from xgpu.workloads.base import WorkloadError
 
 
 @dataclass(frozen=True)
@@ -225,6 +232,205 @@ def _handle_list_servers(
     return {"items": items, "count": len(items)}, f"Found {len(items)} compute node(s)"
 
 
+def _serialize_endpoint(db: Session, endpoint: InferenceEndpoint) -> dict[str, Any]:
+    open_requests = (
+        db.query(EndpointRequest)
+        .filter(
+            EndpointRequest.endpoint_id == endpoint.id,
+            EndpointRequest.status.in_(list(REQUEST_OPEN)),
+        )
+        .count()
+    )
+    return {
+        "id": endpoint.id,
+        "name": endpoint.name,
+        "user_id": endpoint.user_id,
+        "project_id": endpoint.project_id,
+        "params": endpoint.params,
+        "min_replicas": endpoint.min_replicas,
+        "max_replicas": endpoint.max_replicas,
+        "target_backlog": endpoint.target_backlog,
+        "idle_seconds": endpoint.idle_seconds,
+        "replicas": [job.id for job in endpoints_service.active_replicas(endpoint)],
+        "open_requests": open_requests,
+        "revisions": [
+            {
+                "id": rev.id,
+                "revision_number": rev.revision_number,
+                "runtime_id": rev.runtime_id,
+                "traffic_weight": rev.traffic_weight,
+                "state": rev.state,
+                "replicas": [job.id for job in endpoints_service.active_replicas(endpoint, revision_id=rev.id)],
+            }
+            for rev in endpoint.revisions
+        ],
+        "created_at": endpoint.created_at.isoformat() if endpoint.created_at else None,
+    }
+
+
+def _resolve_readable_endpoint(db: Session, principal: Principal, ref: str) -> InferenceEndpoint:
+    key = ref.strip()
+    if not key:
+        raise InvalidInputError("Missing required argument 'endpoint_id'")
+    by_id = db.get(InferenceEndpoint, key)
+    if by_id is not None:
+        if not can_read(db, principal, by_id, ENDPOINTS):
+            raise AccessDeniedError("Not enough permissions for this inference endpoint")
+        return by_id
+    found = (
+        visible(db, principal, ENDPOINTS)
+        .filter(InferenceEndpoint.name == key)
+        .order_by(InferenceEndpoint.created_at.desc())
+        .first()
+    )
+    if found is None:
+        raise NotFoundError(f"Inference endpoint {key!r} not found")
+    return found
+
+
+def _handle_list_endpoints(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    target_project = arguments.get("project_id", project_id)
+    try:
+        if target_project is not None:
+            target_project = int(target_project)
+        limit = min(max(int(arguments.get("limit", 50)), 1), 200)
+    except (TypeError, ValueError):
+        raise InvalidInputError("Invalid integer argument for 'project_id' or 'limit'") from None
+    if target_project is not None:
+        require_project_access(db, principal, target_project, write=False)
+    rows = (
+        visible(db, principal, ENDPOINTS, project_id=target_project)
+        .order_by(InferenceEndpoint.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    items = [_serialize_endpoint(db, row) for row in rows]
+    return {"items": items, "count": len(items)}, f"Found {len(items)} inference endpoint(s)"
+
+
+def _handle_create_endpoint(
+    db: Session,
+    principal: Principal,
+    storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    name = str(arguments.get("name") or "").strip()
+    params = arguments.get("params")
+    if not name or not isinstance(params, dict):
+        raise InvalidInputError("Required arguments: 'name' (string) and 'params' (object)")
+    target_project = arguments.get("project_id", project_id)
+    try:
+        if target_project is not None:
+            target_project = int(target_project)
+        min_replicas = int(arguments.get("min_replicas", 0))
+        max_replicas = int(arguments.get("max_replicas", 4))
+        target_backlog = int(arguments.get("target_backlog", 4))
+        idle_seconds = int(arguments.get("idle_seconds", 300))
+    except (TypeError, ValueError):
+        raise InvalidInputError("Invalid numeric scaling argument") from None
+    if min_replicas < 0 or max_replicas < 1 or min_replicas > max_replicas:
+        raise InvalidInputError("Scaling requires 0 <= min_replicas <= max_replicas and max_replicas >= 1")
+    if target_project is not None:
+        require_project_access(db, principal, target_project, write=True)
+    owner = db.get(User, principal.user_id) if principal.user_id is not None else None
+    if owner is None:
+        raise AccessDeniedError("User account required to create an inference endpoint")
+    try:
+        endpoint = endpoints_service.create_endpoint(
+            db,
+            storage,
+            owner,
+            name,
+            params,
+            project_id=target_project,
+            min_replicas=min_replicas,
+            max_replicas=max_replicas,
+            target_backlog=target_backlog,
+            idle_seconds=idle_seconds,
+        )
+    except WorkloadError as exc:
+        db.rollback()
+        raise InvalidInputError(str(exc)) from None
+    db.commit()
+    serialized = _serialize_endpoint(db, endpoint)
+    return {"endpoint": serialized}, f"Created inference endpoint {endpoint.name} ({endpoint.id})"
+
+
+def _handle_invoke_endpoint(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    endpoint_ref = str(arguments.get("endpoint_id") or arguments.get("model") or "").strip()
+    payload = arguments.get("input")
+    if not isinstance(payload, dict):
+        raise InvalidInputError("Missing required object argument 'input'")
+    try:
+        wait_seconds = float(arguments.get("wait_seconds", 30.0))
+    except (TypeError, ValueError):
+        raise InvalidInputError("Invalid numeric argument 'wait_seconds'") from None
+    routing_key = str(arguments["routing_key"]) if arguments.get("routing_key") else None
+
+    endpoint = _resolve_readable_endpoint(db, principal, endpoint_ref)
+    req = endpoints_service.submit_request(db, endpoint, payload, utcnow(), routing_key=routing_key)
+    db.commit()
+    request_id = req.id
+
+    max_wait = min(max(wait_seconds, 0.0), float(get_settings().endpoint_max_wait_seconds))
+    deadline = time.monotonic() + max_wait
+    while True:
+        db.expire_all()
+        row = db.get(EndpointRequest, request_id)
+        if row is None or row.status not in REQUEST_OPEN or time.monotonic() >= deadline:
+            break
+        db.rollback()
+        time.sleep(0.05)
+
+    structured = {
+        "id": row.id,
+        "endpoint_id": endpoint.id,
+        "revision_id": row.revision_id,
+        "status": row.status.value,
+        "output": row.output,
+        "error": row.error,
+    }
+    return structured, f"Inference request {row.id} on endpoint {endpoint.name}: {row.status.value}"
+
+
+def _handle_delete_endpoint(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    endpoint_id = str(arguments.get("endpoint_id") or "").strip()
+    if not endpoint_id:
+        raise InvalidInputError("Missing required argument 'endpoint_id'")
+    endpoint = db.get(InferenceEndpoint, endpoint_id)
+    if endpoint is None:
+        raise NotFoundError(f"Inference endpoint {endpoint_id!r} not found")
+    if not can_edit(principal, endpoint, db=db):
+        raise AccessDeniedError("Not enough permissions to delete this inference endpoint")
+    name = endpoint.name
+    endpoints_service.delete_endpoint(db, endpoint, utcnow())
+    db.commit()
+    return {"deleted": True, "endpoint_id": endpoint_id}, f"Deleted inference endpoint {name} ({endpoint_id})"
+
+
 CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
     CoreMcpTool(
         name="catalog.search_huggingface_models",
@@ -366,6 +572,76 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
         },
         handler=_handle_get_server_provision,
     ),
+    CoreMcpTool(
+        name="endpoints.list_endpoints",
+        description="List live inference endpoints visible to the caller with active replicas and revisions.",
+        required_scopes=("inference:invoke",),
+        mode="sync",
+        mutating=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "integer"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            },
+        },
+        handler=_handle_list_endpoints,
+    ),
+    CoreMcpTool(
+        name="endpoints.create_endpoint",
+        description="Create a live inference-server endpoint backed by an AI model in the xGPU catalog.",
+        required_scopes=("endpoints:manage",),
+        mode="sync",
+        mutating=True,
+        input_schema={
+            "type": "object",
+            "required": ["name", "params"],
+            "properties": {
+                "name": {"type": "string", "description": "Endpoint name (also usable as OpenAI model name)"},
+                "params": {
+                    "type": "object",
+                    "description": "inference-server params: ai_model_id, task, device, runtime, min_gpu_memory_mb",
+                },
+                "min_replicas": {"type": "integer", "minimum": 0, "maximum": 32, "default": 0},
+                "max_replicas": {"type": "integer", "minimum": 1, "maximum": 32, "default": 4},
+                "target_backlog": {"type": "integer", "minimum": 1, "maximum": 100, "default": 4},
+                "idle_seconds": {"type": "integer", "minimum": 10, "maximum": 86400, "default": 300},
+                "project_id": {"type": "integer"},
+            },
+        },
+        handler=_handle_create_endpoint,
+    ),
+    CoreMcpTool(
+        name="endpoints.invoke_endpoint",
+        description="Send an inference request to a live endpoint (by endpoint_id or name) and wait for the GPU answer.",
+        required_scopes=("inference:invoke",),
+        mode="sync",
+        mutating=True,
+        input_schema={
+            "type": "object",
+            "required": ["endpoint_id", "input"],
+            "properties": {
+                "endpoint_id": {"type": "string", "description": "Endpoint UUID or endpoint name"},
+                "input": {"type": "object", "description": "Model input payload (e.g. {'prompt': '...', 'max_new_tokens': 64})"},
+                "wait_seconds": {"type": "number", "minimum": 0, "maximum": 120, "default": 30},
+                "routing_key": {"type": "string"},
+            },
+        },
+        handler=_handle_invoke_endpoint,
+    ),
+    CoreMcpTool(
+        name="endpoints.delete_endpoint",
+        description="Stop all replicas and delete an inference endpoint.",
+        required_scopes=("endpoints:manage",),
+        mode="sync",
+        mutating=True,
+        input_schema={
+            "type": "object",
+            "required": ["endpoint_id"],
+            "properties": {"endpoint_id": {"type": "string", "description": "Endpoint UUID"}},
+        },
+        handler=_handle_delete_endpoint,
+    ),
 )
 
 _CORE_TOOLS_BY_NAME: dict[str, CoreMcpTool] = {tool.name: tool for tool in CORE_MCP_TOOLS}
@@ -417,6 +693,7 @@ def invoke_core_tool(
     is_error = bool(
         structured.get("pull", {}).get("status") == "FAILED"
         or structured.get("provision", {}).get("status") == "FAILED"
+        or structured.get("status") == "FAILED"
     )
     return {
         "isError": is_error,
