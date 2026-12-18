@@ -62,7 +62,10 @@ has "survived": the rule could change that way and CI would stay green.
 The mutated modules and the tests they are checked against are listed in `../setup.cfg`. The
 modules are the state transitions, the access policy, quotas, preemption, and placement
 resources and selectors. The tests are the files that pin those rules, not the whole suite,
-because `transition()` alone is reached by hundreds of scenario tests.
+because `transition()` alone is reached by hundreds of scenario tests. A new test file for one of
+these modules goes on that list too, or mutmut never runs it.
+`tests/test_mutation_test_selection.py` fails when a test file imports a mutated module and is
+not listed. `jobs/domain.py` is the exception, because its status enums are imported everywhere.
 
 ```bash
 cd application_v2
