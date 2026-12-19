@@ -6,7 +6,6 @@
 #   task, runtime, sharding_strategy (pipeline | tensor | hybrid), device, quantization,
 #   model, requests, responses, rank, distributed (ShardPlan dict)
 
-import io
 import json
 import os
 import re
@@ -153,17 +152,32 @@ def _recv_exact(sock, size):
 
 
 def _send_msg(sock, obj):
-    buf = io.BytesIO()
-    torch.save(obj, buf)
-    raw = buf.getvalue()
-    sock.sendall(struct.pack("!Q", len(raw)) + raw)
+    meta = {}
+    tensors = {}
+    for key, val in obj.items():
+        if hasattr(val, "detach") and hasattr(val, "cpu"):
+            tensors[key] = val.detach().cpu().contiguous()
+        else:
+            meta[key] = val
+    meta_bytes = json.dumps(meta).encode("utf-8")
+    if tensors:
+        from safetensors.torch import save as st_save
+
+        blob = st_save(tensors)
+    else:
+        blob = b""
+    sock.sendall(struct.pack("!IQ", len(meta_bytes), len(blob)) + meta_bytes + blob)
 
 
 def _recv_msg(sock):
-    header = _recv_exact(sock, 8)
-    (length,) = struct.unpack("!Q", header)
-    raw = _recv_exact(sock, length)
-    return torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    header = _recv_exact(sock, 12)
+    meta_len, blob_len = struct.unpack("!IQ", header)
+    meta = json.loads(_recv_exact(sock, meta_len).decode("utf-8"))
+    if blob_len:
+        from safetensors.torch import load as st_load
+
+        meta.update(st_load(_recv_exact(sock, blob_len)))
+    return meta
 
 
 def _connect_peer(host, port, timeout_seconds=180.0):

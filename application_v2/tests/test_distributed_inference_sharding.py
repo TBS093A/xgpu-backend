@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import io
 import json
 import re
 import socket
@@ -31,7 +30,7 @@ DIST_SERVE = Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "infer
 
 def _dist_helpers() -> dict:
     tree = ast.parse(DIST_SERVE.read_text(encoding="utf-8"))
-    want_funcs = {"_partition_layers_local", "_is_key_for_stage", "_recv_exact"}
+    want_funcs = {"_partition_layers_local", "_is_key_for_stage", "_recv_exact", "_send_msg", "_recv_msg"}
     want_consts = {"_LAYER_RE"}
     keep = [
         node
@@ -42,7 +41,7 @@ def _dist_helpers() -> dict:
             and any(getattr(t, "id", "") in want_consts for t in node.targets)
         )
     ]
-    ns: dict = {"re": re, "io": io, "struct": struct}
+    ns: dict = {"re": re, "json": json, "struct": struct}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "distributed_serve.py", "exec"), ns)
     return ns
 
@@ -242,6 +241,8 @@ def test_distributed_serve_helpers_match_backend_partition_and_framing():
     try:
         s1.sendall(b"hello-pipeline")
         assert h["_recv_exact"](s2, 14) == b"hello-pipeline"
+        h["_send_msg"](s1, {"op": "pong", "ranks": [1, 0], "token_id": 42})
+        assert h["_recv_msg"](s2) == {"op": "pong", "ranks": [1, 0], "token_id": 42}
     finally:
         s1.close()
         s2.close()
