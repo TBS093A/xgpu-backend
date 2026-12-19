@@ -173,3 +173,24 @@ to the pipeline saga then.
   active tasks on other users' nodes.
 - [x] Preemption: a node owner's jobs and higher priorities evict guests (checkpointed work resumes).
 - Credits page in the UI.
+
+## Stage 9: distributed multi-node serving (Pipeline & Tensor Parallelism)
+
+- [x] Single-host serving hardening: content-addressed persistent agent `ArtifactCache` (zero-copy
+  hardlinks), VRAM-aware `quantization="auto"` (4-bit NF4 / 8-bit / bf16), compute-first
+  hybrid GPU/CPU `device_map`, in-place CPU embedding execution, multimodal `AutoModelForImageTextToText`
+  + live SSE streaming, and resumable multi-GB HTTP `Range` transfers.
+- [ ] Multi-node inference replica gang (`GroupSpec(gang=True)` on `inference-server`): one
+  endpoint replica runs across `N` cooperating hosts on a single site (`XGPU_ADDRESS` overlay/LAN
+  IP); rank 0 holds the request `relay` and streams SSE tokens while ranks `1..N-1` execute shards.
+- [ ] Two selectable model-sharding strategies (`sharding_strategy`):
+  - `pipeline` (Pipeline Parallelism — split across decoder layers): works on heterogeneous GPUs
+    and Windows/Linux LAN/WireGuard via lightweight TCP tensor RPC (`simple-transformers`) and
+    `vllm`/`sglang` `--pipeline-parallel-size`.
+  - `tensor` (Tensor Parallelism — split within layers) & `hybrid` (`TP x PP`): uses native
+    `transformers` `tp_plan="auto"` (`torchrun` / DTensor) and `vllm`/`sglang` distributed
+    executors for homogeneous low-latency NCCL clusters.
+- [ ] Capacity-aware weighted sharding (`ShardPlanner`, `shard_weights="auto"` or explicit `%`
+  per host): splits layers proportionally to each host's usable GPU VRAM / compute capacity, with
+  selective `.safetensors` shard downloading (`model.safetensors.index.json`) and a Distributed
+  Replica UI in `xgpu-frontend`.
