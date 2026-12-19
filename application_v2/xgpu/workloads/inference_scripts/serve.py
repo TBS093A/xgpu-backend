@@ -592,6 +592,62 @@ def _build_load_options(target_device, compute_dtype):
     return model_kwargs, use_device_map, quant, vram_bytes, weight_bytes
 
 
+def _restore_cpu_tensors(mod, name, wmap):
+    saved = {}
+    if wmap is None:
+        return saved
+    names = [n for n, _ in mod.named_parameters(recurse=False)] + [
+        n for n, _ in mod.named_buffers(recurse=False)
+    ]
+    for tname in names:
+        key = tname if tname in wmap else (f"{name}.{tname}" if f"{name}.{tname}" in wmap else None)
+        if key is not None:
+            saved[tname] = wmap[key].to("cpu")
+    return saved
+
+
+def _pin_single_embedding(mod, name, hooks_api):
+    AlignDevicesHook, add_hook_to_module, remove_hook_from_module, set_tensor = hooks_api
+    hook = getattr(mod, "_hf_hook", None)
+    if hook is None:
+        return False
+    saved = _restore_cpu_tensors(mod, name, getattr(hook, "weights_map", None))
+    remove_hook_from_module(mod, recurse=False)
+    tensors = list(mod.named_parameters(recurse=False)) + list(mod.named_buffers(recurse=False))
+    for tname, tensor in tensors:
+        if tensor.device.type == "meta" and tname in saved:
+            set_tensor(mod, tname, "cpu", value=saved[tname])
+        elif tensor.device.type != "cpu":
+            set_tensor(mod, tname, "cpu")
+    add_hook_to_module(
+        mod,
+        AlignDevicesHook(execution_device=torch.device("cpu"), io_same_device=True, offload=False),
+    )
+    return True
+
+
+def _pin_cpu_embeddings_in_place(model):
+    """Execute CPU-mapped Embedding tables directly in host RAM instead of streaming them to GPU per token."""
+    dmap = getattr(model, "hf_device_map", None)
+    if not isinstance(dmap, dict):
+        return
+    try:
+        from accelerate.hooks import AlignDevicesHook, add_hook_to_module, remove_hook_from_module
+        from accelerate.utils import set_module_tensor_to_device
+    except Exception:
+        return
+    hooks_api = (AlignDevicesHook, add_hook_to_module, remove_hook_from_module, set_module_tensor_to_device)
+    pinned = [
+        name
+        for name, mod in model.named_modules()
+        if isinstance(mod, torch.nn.Embedding)
+        and dmap.get(name) == "cpu"
+        and _pin_single_embedding(mod, name, hooks_api)
+    ]
+    if pinned:
+        print(f"Pinned CPU embeddings in-place (zero PCIe weight transfer): {pinned}", flush=True)
+
+
 def _log_device_map_summary(model):
     dmap = getattr(model, "hf_device_map", None)
     if not isinstance(dmap, dict):
@@ -621,6 +677,7 @@ def _build_multimodal_engine(target_device, model_kwargs, use_device_map, quant,
     model = AutoModelForImageTextToText.from_pretrained(args["model"], **model_kwargs)
     if not use_device_map and target_device != -1:
         model = model.to(f"cuda:{target_device}")
+    _pin_cpu_embeddings_in_place(model)
     model.eval()
     _log_device_map_summary(model)
     return ("multimodal", (model, processor))
