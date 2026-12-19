@@ -400,6 +400,7 @@ def _build_vllm_engine():
         engine_args = EngineArgs(
             model=args["model"],
             tensor_parallel_size=int(args.get("tensor_parallel_size", 1)),
+            pipeline_parallel_size=int(args.get("pipeline_parallel_size", 1)),
             gpu_memory_utilization=float(args.get("gpu_memory_utilization", 0.90)),
         )
         return ("vllm-step", LLMEngine.from_engine_args(engine_args))
@@ -411,6 +412,7 @@ def _build_vllm_engine():
             LLM(
                 model=args["model"],
                 tensor_parallel_size=int(args.get("tensor_parallel_size", 1)),
+                pipeline_parallel_size=int(args.get("pipeline_parallel_size", 1)),
                 gpu_memory_utilization=float(args.get("gpu_memory_utilization", 0.90)),
             ),
         )

@@ -60,14 +60,32 @@ def inline_python_command(script: str, args: dict) -> list[str]:
     return ["python", "-c", f"{args_binding(args)}{_encode_script_body(script)}"]
 
 
-def torchrun_inline_command(script: str, args: dict, *, nproc_per_node: int) -> list[str]:
-    """Run an inline training script across ``nproc_per_node`` local GPUs via ``torch.distributed.run``.
+def torchrun_inline_command(
+    script: str,
+    args: dict,
+    *,
+    nproc_per_node: int,
+    nnodes: int = 1,
+    rdzv_endpoint: str | None = None,
+    rdzv_id: str | None = None,
+) -> list[str]:
+    """Run an inline script across local or multi-node GPUs via ``torch.distributed.run``.
 
     Writes the script to a unique file inside the attempt's own ``XGPU_WORK_ROOT`` (avoiding
     cross-attempt filename collisions on shared native hosts) and invokes ``sys.executable -m
     torch.distributed.run`` so managed ``uv`` venvs work without ``torchrun`` on ``PATH``.
     """
     payload = f"{args_binding(args)}{_encode_script_body(script)}"
+    if nnodes > 1 and rdzv_endpoint:
+        dist_flags = [
+            f"--nnodes={int(nnodes)}",
+            f"--nproc_per_node={int(nproc_per_node)}",
+            "--rdzv-backend=c10d",
+            f"--rdzv-endpoint={rdzv_endpoint}",
+            f"--rdzv-id={rdzv_id or 'xgpu-gang'}",
+        ]
+    else:
+        dist_flags = ["--standalone", f"--nproc_per_node={int(nproc_per_node)}"]
     launcher = (
         "import os, subprocess, sys, tempfile\n"
         f"root = os.environ.get('XGPU_WORK_ROOT') or {WORK_ROOT!r}\n"
@@ -78,7 +96,7 @@ def torchrun_inline_command(script: str, args: dict, *, nproc_per_node: int) -> 
         f"        handle.write({payload!r})\n"
         "    rc = subprocess.call([\n"
         "        sys.executable, '-m', 'torch.distributed.run',\n"
-        f"        '--standalone', '--nproc_per_node={int(nproc_per_node)}', path,\n"
+        f"        *{dist_flags!r}, path,\n"
         "    ])\n"
         "finally:\n"
         "    try:\n"
