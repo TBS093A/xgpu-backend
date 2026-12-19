@@ -199,3 +199,22 @@ def test_compute_first_device_map_returns_none_when_full_model_fits_vram():
         {"name": "lm_head", "bytes": int(0.3 * gib), "kind": "other", "tied": True, "order": 2},
     ]
     assert plan(units, int(4.4 * gib), task="text-generation") is None
+
+
+def test_inline_python_command_compresses_serve_script_below_windows_32kb_limit():
+    import subprocess
+    import sys
+
+    from xgpu.workloads.script_runner import extract_command_args, inline_python_command
+
+    serve_src = SERVE.read_text(encoding="utf-8")
+    cmd = inline_python_command(serve_src, {"task": "text-generation", "model": "/work/in/model"})
+    assert len(cmd[2]) < 16_000, f"compressed serve.py command too long for Windows: {len(cmd[2])}"
+    assert extract_command_args(cmd) == {"task": "text-generation", "model": "/work/in/model"}
+
+    # Verify a compressed script executes cleanly and receives ARGS
+    big_script = "# " + ("x" * 15_000) + "\nprint(ARGS['greeting'])\n"
+    run_cmd = inline_python_command(big_script, {"greeting": "hello-compressed"})
+    assert len(run_cmd[2]) < 2_000
+    proc = subprocess.run([sys.executable, *run_cmd[1:]], check=True, capture_output=True, text=True)
+    assert proc.stdout.strip() == "hello-compressed"
