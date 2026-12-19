@@ -389,6 +389,21 @@
       ],
       "title": "Labels"
      },
+     "network_interfaces": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Network Interfaces"
+     },
      "ram": {
       "anyOf": [
        {
@@ -1235,8 +1250,8 @@
       "type": "number"
      },
      "wait_seconds": {
-      "default": 60.0,
-      "maximum": 180.0,
+      "default": 300.0,
+      "maximum": 600.0,
       "minimum": 0.0,
       "title": "Wait Seconds",
       "type": "number"
@@ -4681,6 +4696,36 @@
     "title": "ModelVersionCreateIn",
     "type": "object"
    },
+   "NetworkPreferenceUpdateSchema": {
+    "properties": {
+     "preferred_subnet": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preferred Subnet"
+     },
+     "server_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "title": "Server Ids",
+      "type": "array"
+     }
+    },
+    "required": [
+     "server_ids"
+    ],
+    "title": "NetworkPreferenceUpdateSchema",
+    "type": "object"
+   },
    "NodeDrainRequestSchema": {
     "properties": {
      "grace_seconds": {
@@ -7609,6 +7654,17 @@
       "title": "Active Workloads",
       "type": "array"
      },
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
      "agent_runner": {
       "anyOf": [
        {
@@ -7824,6 +7880,21 @@
       "title": "Name",
       "type": "string"
      },
+     "network_interfaces": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Network Interfaces"
+     },
      "pool_id": {
       "anyOf": [
        {
@@ -7845,6 +7916,28 @@
        }
       ],
       "title": "Pool Name"
+     },
+     "preferred_subnet": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preferred Subnet"
+     },
+     "public_ip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Public Ip"
      },
      "ram": {
       "anyOf": [
@@ -8134,6 +8227,17 @@
       "title": "Active Workloads",
       "type": "array"
      },
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
      "agent_runner": {
       "anyOf": [
        {
@@ -8349,6 +8453,21 @@
       "title": "Name",
       "type": "string"
      },
+     "network_interfaces": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Network Interfaces"
+     },
      "pool_id": {
       "anyOf": [
        {
@@ -8370,6 +8489,28 @@
        }
       ],
       "title": "Pool Name"
+     },
+     "preferred_subnet": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preferred Subnet"
+     },
+     "public_ip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Public Ip"
      },
      "ram": {
       "anyOf": [
@@ -19760,6 +19901,76 @@
      }
     ],
     "summary": "Create Server",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
+  "/servers/networks": {
+   "get": {
+    "description": "Discover shared network fabrics across visible GPU nodes, grouped by subnet + NAT/site locality.",
+    "operationId": "list_server_networks_servers_networks_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Server Networks",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
+  "/servers/networks/preference": {
+   "patch": {
+    "description": "Set or clear (None = auto fastest) the preferred shared subnet for distributed workloads on these nodes.",
+    "operationId": "update_network_preference_servers_networks_preference_patch",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NetworkPreferenceUpdateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Update Network Preference",
     "tags": [
      "servers"
     ]

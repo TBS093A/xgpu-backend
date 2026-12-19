@@ -19,9 +19,11 @@ from xgpu.compute.drain import drain_active_attempts
 from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.live import present_server, present_servers
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType
+from xgpu.compute.network import discover_network_groups
 from xgpu.compute.pools import can_manage_pool
 from xgpu.compute.provisioning import create_server_provision, get_server_provision, list_server_provisions
 from xgpu.compute.schemas import (
+    NetworkPreferenceUpdateSchema,
     NodeDrainRequestSchema,
     NodeLifecycleReasonSchema,
     NodeQuarantineRequestSchema,
@@ -171,6 +173,34 @@ def get_servers(
     page = paginate(visible(db, principal, SERVERS), params, Server.id)
     page["items"] = present_servers(db, page["items"])
     return page
+
+
+@router.get("/servers/networks")
+def list_server_networks(
+    principal: Principal = Depends(require_principal("servers:read")),
+    db: Session = Depends(get_db),
+):
+    """Discover shared network fabrics across visible GPU nodes, grouped by subnet + NAT/site locality."""
+    rows = visible(db, principal, SERVERS).order_by(Server.id).all()
+    return discover_network_groups(rows)
+
+
+@router.patch("/servers/networks/preference")
+def update_network_preference(
+    data: NetworkPreferenceUpdateSchema,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Set or clear (None = auto fastest) the preferred shared subnet for distributed workloads on these nodes."""
+    subnet = data.preferred_subnet.strip() if data.preferred_subnet else None
+    updated: list[Server] = []
+    for sid in data.server_ids:
+        server = load_editable(db, current_user, SERVERS, sid)
+        server.preferred_subnet = subnet
+        updated.append(server)
+    db.commit()
+    rows = visible(db, Principal.from_user(current_user), SERVERS).order_by(Server.id).all()
+    return discover_network_groups(rows)
 
 
 @router.get("/servers/provisions/{provision_id}", response_model=ServerProvisionResponseSchema)

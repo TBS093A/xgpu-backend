@@ -435,7 +435,7 @@ class ChatCompletionCreateSchema(BaseModel):
     stream: bool = False
     max_tokens: int = Field(default=1024, ge=1, le=8192)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    wait_seconds: float = Field(default=60.0, ge=0.0, le=180.0)
+    wait_seconds: float = Field(default=300.0, ge=0.0, le=600.0)
     routing_key: str | None = Field(default=None, max_length=128)
 
 
@@ -481,85 +481,87 @@ async def chat_completions(  # noqa: C901, PLR0915
                 if service.cancel_request(cancel_db, request_id, utcnow()):
                     cancel_db.commit()
 
-        async def _sse_generator():  # noqa: C901
-            sent = 0
-            ttft_recorded = False
-            finished = False
-            deadline = time.monotonic() + max_wait
+        def _sse_data(delta: dict, finish_reason: str | None = None) -> str:
+            evt = {
+                "id": request_id,
+                "object": "chat.completion.chunk",
+                "model": data.model,
+                "revision_id": revision_id,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+            }
+            return f"data: {json.dumps(evt)}\n\n"
+
+        def _poll_request():
+            with SessionLocal() as poll_db:
+                row = poll_db.get(EndpointRequest, request_id)
+                if row is None:
+                    return None
+                return list(row.stream_chunks or []), row.status, row.output, row.error
+
+        def _terminal_frames(status: RequestStatus, sent: int, output: Any, err: str | None) -> list[str] | None:
+            if status == RequestStatus.DONE:
+                frames: list[str] = []
+                if sent == 0 and isinstance(output, dict) and output.get("text"):
+                    frames.append(_sse_data({"content": str(output["text"])}))
+                inference_request_duration_seconds.observe(max(0.0, time.perf_counter() - started_at))
+                frames.extend([_sse_data({}, finish_reason="stop"), "data: [DONE]\n\n"])
+                return frames
+            if status == RequestStatus.FAILED:
+                return [
+                    f"data: {json.dumps({'id': request_id, 'error': err or 'inference failed'})}\n\n",
+                    "data: [DONE]\n\n",
+                ]
+            return None
+
+        def _drain_chunks(chunks: list[str], state: dict) -> list[str]:
+            if state["sent"] >= len(chunks):
+                return []
+            if not state["ttft"]:
+                inference_ttft_seconds.observe(max(0.0, time.perf_counter() - started_at))
+                state["ttft"] = True
+            new_chunks = chunks[state["sent"] :]
+            state["sent"] += len(new_chunks)
+            return [_sse_data({"content": tok}) for tok in new_chunks]
+
+        def _next_sse_batch(state: dict, idle_deadline: float, hard_deadline: float) -> tuple[list[str], bool, bool]:
+            polled = _poll_request()
+            if polled is None:
+                return [], True, False
+            chunks, status, output, err = polled
+            frames = _drain_chunks(chunks, state)
+            got_new = bool(frames)
+            terminal = _terminal_frames(status, state["sent"], output, err)
+            if terminal is not None:
+                return frames + terminal, True, got_new
+            if not got_new and time.monotonic() >= min(idle_deadline, hard_deadline):
+                _cancel_on_disconnect()
+                return [_sse_data({}, finish_reason="length"), "data: [DONE]\n\n"], True, False
+            return frames, False, got_new
+
+        async def _sse_generator():
+            state = {"sent": 0, "ttft": False, "finished": False}
+            now_mono = time.monotonic()
+            idle_deadline = now_mono + max_wait
+            hard_deadline = now_mono + max(max_wait, float(get_settings().endpoint_request_timeout_seconds))
+            last_activity = now_mono
             try:
-                while True:
-                    if await http_request.is_disconnected():
-                        _cancel_on_disconnect()
+                while not await http_request.is_disconnected():
+                    frames, done, got_new = _next_sse_batch(state, idle_deadline, hard_deadline)
+                    if got_new:
+                        now_mono = time.monotonic()
+                        idle_deadline, last_activity = now_mono + max_wait, now_mono
+                    for frame in frames:
+                        yield frame
+                    if done:
+                        state["finished"] = True
                         return
-                    with SessionLocal() as poll_db:
-                        row = poll_db.get(EndpointRequest, request_id)
-                        if row is None:
-                            finished = True
-                            return
-                        chunks = list(row.stream_chunks or [])
-                        status = row.status
-                        output = row.output
-                        err = row.error
-                    while sent < len(chunks):
-                        tok = chunks[sent]
-                        sent += 1
-                        if not ttft_recorded:
-                            inference_ttft_seconds.observe(max(0.0, time.perf_counter() - started_at))
-                            ttft_recorded = True
-                        evt = {
-                            "id": request_id,
-                            "object": "chat.completion.chunk",
-                            "model": data.model,
-                            "revision_id": revision_id,
-                            "choices": [{"index": 0, "delta": {"content": tok}, "finish_reason": None}],
-                        }
-                        yield f"data: {json.dumps(evt)}\n\n"
-                    if status == RequestStatus.DONE:
-                        finished = True
-                        # Non-streaming replica answered via output["text"] without incremental chunks:
-                        # record full request duration rather than polluting TTFT.
-                        if sent == 0 and isinstance(output, dict) and output.get("text"):
-                            evt = {
-                                "id": request_id,
-                                "object": "chat.completion.chunk",
-                                "model": data.model,
-                                "revision_id": revision_id,
-                                "choices": [{"index": 0, "delta": {"content": str(output["text"])}, "finish_reason": None}],
-                            }
-                            yield f"data: {json.dumps(evt)}\n\n"
-                        inference_request_duration_seconds.observe(max(0.0, time.perf_counter() - started_at))
-                        done_evt = {
-                            "id": request_id,
-                            "object": "chat.completion.chunk",
-                            "model": data.model,
-                            "revision_id": revision_id,
-                            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                        }
-                        yield f"data: {json.dumps(done_evt)}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
-                    if status == RequestStatus.FAILED:
-                        finished = True
-                        err_evt = {"id": request_id, "error": err or "inference failed"}
-                        yield f"data: {json.dumps(err_evt)}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
-                    if time.monotonic() >= deadline:
-                        _cancel_on_disconnect()
-                        finished = True
-                        timeout_evt = {
-                            "id": request_id,
-                            "object": "chat.completion.chunk",
-                            "model": data.model,
-                            "revision_id": revision_id,
-                            "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}],
-                        }
-                        yield f"data: {json.dumps(timeout_evt)}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
+                    if time.monotonic() - last_activity >= 15.0:
+                        last_activity = time.monotonic()
+                        yield ": keepalive\n\n"
                     await asyncio.sleep(POLL_SECONDS)
+                _cancel_on_disconnect()
             except (asyncio.CancelledError, GeneratorExit):
-                if not finished:
+                if not state["finished"]:
                     _cancel_on_disconnect()
                 raise
 

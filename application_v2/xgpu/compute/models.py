@@ -126,6 +126,11 @@ class Server(Base):
     capabilities = Column(JSON, nullable=True)  # workload type names this node can run
     # Where the other nodes of its site reach it (e.g. its WireGuard overlay IP): gangs need one
     address = Column(String(255), nullable=True)
+    # Auto-discovered active NICs reported by the agent + public egress IP observed on PUT /self
+    network_interfaces = Column(JSON, nullable=True)
+    public_ip = Column(String(64), nullable=True)
+    # Operator override for which shared subnet to use in multi-node distributed workloads (None = auto fastest)
+    preferred_subnet = Column(String(64), nullable=True)
     last_heartbeat_at = Column(DateTime, nullable=True, index=True)
     last_metrics = Column(JSON, nullable=True)
     # What the node's agent reported on registration: its build version and runner (docker | native)
