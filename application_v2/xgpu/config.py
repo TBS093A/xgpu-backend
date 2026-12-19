@@ -101,8 +101,8 @@ class Settings:
     lease_seconds: int = field(default_factory=lambda: _int("XGPU_LEASE_SECONDS", 60))
     heartbeat_timeout_seconds: int = field(default_factory=lambda: _int("XGPU_HEARTBEAT_TIMEOUT", 30))
     # inference endpoints: a request not answered in this time fails; invoke waits at most this long
-    endpoint_request_timeout_seconds: int = field(default_factory=lambda: _int("XGPU_ENDPOINT_REQUEST_TIMEOUT", 300))
-    endpoint_max_wait_seconds: int = field(default_factory=lambda: _int("XGPU_ENDPOINT_MAX_WAIT", 120))
+    endpoint_request_timeout_seconds: int = field(default_factory=lambda: _int("XGPU_ENDPOINT_REQUEST_TIMEOUT", 600))
+    endpoint_max_wait_seconds: int = field(default_factory=lambda: _int("XGPU_ENDPOINT_MAX_WAIT", 300))
 
     # Result verification of work done on other users' nodes (xgpu.verification).
     # Share of tasks checked on a proven node; a node's first checks are always made (probation),

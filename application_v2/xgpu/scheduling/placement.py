@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
+from xgpu.compute.network import discover_network_groups, select_best_shared_network
 from xgpu.scheduling.resources import GPUDevice, ResourceCapacity, ResourceRequest
 from xgpu.scheduling.selectors import (
     NO_PLACEMENT,
@@ -34,6 +35,9 @@ class Candidate:
     in_user_groups: bool = False
     reputation: float = 0.5  # share of passed result checks (xgpu.verification)
     address: str | None = None  # reachable by the other nodes of its site (needed by gangs)
+    public_ip: str | None = None  # observed NAT public egress IP for automatic LAN locality discovery
+    network_interfaces: tuple[dict, ...] = ()
+    preferred_subnet: str | None = None
     capacity: ResourceCapacity | None = None
     # S03: ComputePool & selector metadata (defaults preserve full backward compatibility)
     pool_name: str | None = None
@@ -208,6 +212,42 @@ def score(
     return value
 
 
+def _select_gang_by_fabric(
+    pool: list[Candidate],
+    *,
+    size: int,
+    user_id: int,
+    req: Requirements,
+    placement: PlacementConstraints,
+) -> list[Candidate] | None:
+    """Group gang candidates by auto-discovered shared network fabric (subnet + NAT/site locality)."""
+    with_nics = [c for c in pool if c.network_interfaces]
+    if len(with_nics) < size:
+        return None
+    by_id = {c.server_id: c for c in with_nics}
+    discovered = discover_network_groups(with_nics)
+    best: list[Candidate] | None = None
+    best_total = float("-inf")
+    for fabric in discovered["fabrics"]:
+        member_ids = [sid for sid in fabric["server_ids"] if sid in by_id]
+        if len(member_ids) < size:
+            continue
+        members = sorted(
+            (by_id[sid] for sid in member_ids),
+            key=lambda c: (-score(c, user_id=user_id, req=req, placement=placement), c.server_id),
+        )
+        chosen = members[:size]
+        selection = select_best_shared_network(chosen)
+        if selection is None:
+            continue
+        # Prefer higher-bandwidth interconnects when node scores are otherwise comparable.
+        fabric_bonus = selection.score / 100_000.0
+        total = sum(score(c, user_id=user_id, req=req, placement=placement) for c in chosen) + fabric_bonus
+        if total > best_total:
+            best, best_total = chosen, total
+    return best
+
+
 def _select_from_eligible(
     pool: list[Candidate],
     *,
@@ -220,6 +260,10 @@ def _select_from_eligible(
     pool.sort(key=lambda c: (-score(c, user_id=user_id, req=req, placement=placement), c.server_id))
     if size <= 1:
         return (pool[:1] if pool else None), {}
+
+    fabric_match = _select_gang_by_fabric(pool, size=size, user_id=user_id, req=req, placement=placement)
+    if fabric_match is not None:
+        return fabric_match, {}
 
     extra_hist: dict[str, int] = {}
     addressable = [c for c in pool if c.address]

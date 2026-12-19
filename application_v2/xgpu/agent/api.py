@@ -22,6 +22,12 @@ from xgpu.auth.deps import get_current_server
 from xgpu.clock import utcnow
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.models import Server, ServerStatus
+from xgpu.compute.network import (
+    best_interface_address,
+    extract_client_public_ip,
+    normalize_interfaces,
+    select_best_shared_network,
+)
 from xgpu.compute.provisioning import pending_provisions_for_agent, record_provision_event
 from xgpu.config import get_settings
 from xgpu.db import get_db
@@ -46,6 +52,8 @@ class AgentSelfSchema(BaseModel):
     labels: dict[str, str] | None = None
     # how the other nodes of the site reach this one (an overlay IP or host name); gangs need it
     address: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9.:-]*$")
+    # auto-discovered active non-loopback IPv4 interfaces reported by the agent
+    network_interfaces: list[dict[str, Any]] | None = None
     # the agent's build (release version or commit) and runner; older agents send neither
     agent_version: str | None = Field(default=None, max_length=64)
     runner: str | None = Field(default=None, max_length=16)
@@ -101,6 +109,7 @@ def node_work_view(
 @router.put("/self")
 def update_self(
     data: AgentSelfSchema,
+    request: Request,
     server: Server = Depends(get_current_server),
     db: Session = Depends(get_db),
 ):
@@ -113,8 +122,18 @@ def update_self(
     server.capabilities = sorted(set(data.capabilities))
     if data.site:
         server.site = data.site
+    if data.network_interfaces is not None:
+        server.network_interfaces = normalize_interfaces(data.network_interfaces)
     if data.address is not None:
         server.address = data.address
+    elif not server.address and server.network_interfaces:
+        server.address = best_interface_address(server.network_interfaces)
+    detected_public_ip = extract_client_public_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    if detected_public_ip:
+        server.public_ip = detected_public_ip
     if data.labels is not None:
         server.labels = data.labels
     # set every registration: an agent too old to say stays visibly unknown, not a stale version
@@ -132,6 +151,40 @@ def update_self(
     }
 
 
+class _FabricServerProxy:
+    """Read-only proxy overriding ``server.address`` for a gang's chosen shared subnet without mutating ORM."""
+
+    def __init__(self, server: Server, address: str) -> None:
+        self._server = server
+        self.address = address
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._server, name)
+
+
+class _FabricPeerProxy:
+    def __init__(self, peer: Attempt, address: str) -> None:
+        self._peer = peer
+        self.server = _FabricServerProxy(peer.server, address)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._peer, name)
+
+
+def _apply_shared_fabric(peers: list[Attempt], job_params: dict[str, Any]):
+    if len(peers) <= 1:
+        return peers, None
+    preferred = job_params.get("network_subnet") if isinstance(job_params, dict) else None
+    selection = select_best_shared_network([p.server for p in peers], preferred_subnet=preferred)
+    if selection is None:
+        return peers, None
+    wrapped = [
+        _FabricPeerProxy(p, selection.peers[p.server_id].ip) if p.server_id in selection.peers else p
+        for p in peers
+    ]
+    return wrapped, selection
+
+
 def _build_assignment(db: Session, attempt: Attempt, storage: Storage):
     task = attempt.task
     job = task.job
@@ -143,9 +196,19 @@ def _build_assignment(db: Session, attempt: Attempt, storage: Storage):
         .order_by(Task.rank)
         .all()
     )
+    routed_peers, fabric = _apply_shared_fabric(peers, job.params or {})
     assignment = workload.build_assignment(
-        AssignmentContext(job=job, task=task, attempt=attempt, peers=peers, storage=storage)
+        AssignmentContext(job=job, task=task, attempt=attempt, peers=routed_peers, storage=storage)
     )
+    if fabric is not None and assignment.network and assignment.network.get("mode") == "site":
+        ep = fabric.peers.get(attempt.server_id)
+        if ep is not None:
+            assignment.network = {
+                **assignment.network,
+                "interface": ep.interface,
+                "bind_address": ep.ip,
+                "subnet": fabric.subnet,
+            }
     if (
         not task.is_check
         and assignment.outputs

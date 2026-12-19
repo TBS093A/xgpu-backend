@@ -137,6 +137,10 @@ class ServerResponseSchema(BaseModel):
     labels: dict | None = None
     taints: list[dict] | None = None
     capabilities: list[str] | None = None
+    address: str | None = None
+    public_ip: str | None = None
+    network_interfaces: list[dict] | None = None
+    preferred_subnet: str | None = None
     last_heartbeat_at: datetime | None = None
     agent_version: str | None = None
     agent_runner: str | None = None
@@ -161,6 +165,11 @@ class ServerWithTokenSchema(ServerResponseSchema):
     """Returned only when a token is issued (creation, rotation): the one time it is visible."""
 
     token: str
+
+
+class NetworkPreferenceUpdateSchema(BaseModel):
+    server_ids: list[int] = Field(min_length=1, max_length=256)
+    preferred_subnet: str | None = Field(default=None, max_length=64)
 
 
 class NodeLifecycleReasonSchema(BaseModel):
