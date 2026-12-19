@@ -10,9 +10,16 @@ Single source of truth for:
 from __future__ import annotations
 
 import ast
+import base64
 import json
+import zlib
 
 from xgpu.workloads.base import WORK_ROOT
+
+# Windows CreateProcessW rejects command lines longer than 32,767 characters (os error 87)
+# after argv quoting/escaping. Compressing larger inline scripts keeps every workload well
+# below that ceiling without altering the agent protocol.
+INLINE_COMPRESS_THRESHOLD = 12_000
 
 ARGS_PREAMBLE = f"""import json, os
 def _xgpu_rebase(value, root=os.environ.get("XGPU_WORK_ROOT") or {WORK_ROOT!r}):
@@ -35,9 +42,22 @@ def args_binding(args: dict) -> str:
     return f"{ARGS_PREAMBLE}ARGS = _xgpu_rebase(json.loads({json.dumps(args)!r}))\n"
 
 
+def _encode_script_body(script: str) -> str:
+    """Keep short scripts verbatim; zlib+base64 larger scripts to stay under Windows' 32 KB limit."""
+    if len(script) <= INLINE_COMPRESS_THRESHOLD:
+        return script
+    blob = base64.b64encode(zlib.compress(script.encode("utf-8"), level=9)).decode("ascii")
+    return (
+        "import base64, zlib\n"
+        "exec(compile("
+        f"zlib.decompress(base64.b64decode({blob!r})).decode('utf-8'), "
+        "'<xgpu-workload>', 'exec'))\n"
+    )
+
+
 def inline_python_command(script: str, args: dict) -> list[str]:
     """``python -c`` with ``ARGS`` defined in front of ``script`` (paths rebased for native agents)."""
-    return ["python", "-c", f"{args_binding(args)}{script}"]
+    return ["python", "-c", f"{args_binding(args)}{_encode_script_body(script)}"]
 
 
 def torchrun_inline_command(script: str, args: dict, *, nproc_per_node: int) -> list[str]:
@@ -47,7 +67,7 @@ def torchrun_inline_command(script: str, args: dict, *, nproc_per_node: int) -> 
     cross-attempt filename collisions on shared native hosts) and invokes ``sys.executable -m
     torch.distributed.run`` so managed ``uv`` venvs work without ``torchrun`` on ``PATH``.
     """
-    payload = f"{args_binding(args)}{script}"
+    payload = f"{args_binding(args)}{_encode_script_body(script)}"
     launcher = (
         "import os, subprocess, sys, tempfile\n"
         f"root = os.environ.get('XGPU_WORK_ROOT') or {WORK_ROOT!r}\n"
