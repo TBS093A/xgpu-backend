@@ -62,7 +62,13 @@ def _select_device():
 def _select_dtype(dev):
     if dev.type != "cuda":
         return torch.float32
-    if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+    major = 0
+    if hasattr(torch.cuda, "get_device_capability"):
+        try:
+            major = torch.cuda.get_device_capability(dev)[0]
+        except Exception:
+            major = 0
+    if major >= 8 and hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
         return torch.bfloat16
     return torch.float16
 
@@ -156,7 +162,9 @@ def _send_msg(sock, obj):
     tensors = {}
     for key, val in obj.items():
         if hasattr(val, "detach") and hasattr(val, "cpu"):
-            tensors[key] = val.detach().cpu().contiguous()
+            # clone() detaches views (e.g. position_ids = cache_position.unsqueeze(0)) so safetensors never
+            # rejects shared underlying storage across keys in the same RPC frame.
+            tensors[key] = val.detach().cpu().contiguous().clone()
         else:
             meta[key] = val
     meta_bytes = json.dumps(meta).encode("utf-8")
