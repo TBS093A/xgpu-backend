@@ -2197,6 +2197,11 @@
       "title": "Idle Seconds",
       "type": "integer"
      },
+     "is_loading": {
+      "default": false,
+      "title": "Is Loading",
+      "type": "boolean"
+     },
      "last_request_at": {
       "anyOf": [
        {
@@ -2208,6 +2213,11 @@
        }
       ],
       "title": "Last Request At"
+     },
+     "loading_progress": {
+      "default": 1.0,
+      "title": "Loading Progress",
+      "type": "number"
      },
      "max_replicas": {
       "title": "Max Replicas",
@@ -2240,6 +2250,13 @@
        }
       ],
       "title": "Project Id"
+     },
+     "replica_statuses": {
+      "items": {
+       "$ref": "#/components/schemas/ReplicaStatusSchema"
+      },
+      "title": "Replica Statuses",
+      "type": "array"
      },
      "replicas": {
       "items": {
@@ -7023,6 +7040,118 @@
      "created_at"
     ],
     "title": "RateCardResponseSchema",
+    "type": "object"
+   },
+   "ReplicaNodeStatusSchema": {
+    "properties": {
+     "progress": {
+      "default": 0.0,
+      "title": "Progress",
+      "type": "number"
+     },
+     "rank": {
+      "title": "Rank",
+      "type": "integer"
+     },
+     "ready": {
+      "default": false,
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "server_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Server Id"
+     },
+     "server_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Server Name"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "task_id": {
+      "title": "Task Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "task_id",
+     "rank",
+     "status"
+    ],
+    "title": "ReplicaNodeStatusSchema",
+    "type": "object"
+   },
+   "ReplicaStatusSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/ReplicaNodeStatusSchema"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "progress": {
+      "default": 0.0,
+      "title": "Progress",
+      "type": "number"
+     },
+     "ready": {
+      "default": false,
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "revision_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id",
+     "status"
+    ],
+    "title": "ReplicaStatusSchema",
     "type": "object"
    },
    "RequestSchema": {

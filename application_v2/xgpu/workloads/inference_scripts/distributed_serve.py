@@ -274,15 +274,37 @@ def _is_key_for_stage(key, rank, world_size, layer_start, layer_end):
     return False
 
 
+def _emit_progress(pct, stage=None):
+    val = max(0.0, min(100.0, float(pct)))
+    if stage:
+        print(f"XGPU_STAGE:{stage}", flush=True)
+    print(f"XGPU_PROGRESS:{val:.1f}", flush=True)
+
+
 def _load_stage_tensors(model_dir, rank, world_size, layer_start, layer_end):
     from safetensors import safe_open
 
-    tensors = {}
-    for path in _collect_safetensor_paths(model_dir):
+    paths = _collect_safetensor_paths(model_dir)
+    stage_keys = []
+    for path in paths:
         with safe_open(path, framework="pt", device="cpu") as handle:
-            for key in handle.keys():
-                if _is_key_for_stage(key, rank, world_size, layer_start, layer_end):
-                    tensors[key] = handle.get_tensor(key)
+            wanted = [k for k in handle.keys() if _is_key_for_stage(k, rank, world_size, layer_start, layer_end)]
+            if wanted:
+                stage_keys.append((path, wanted))
+
+    total = sum(len(wanted) for _, wanted in stage_keys) or 1
+    loaded = 0
+    last_pct = 15.0
+    tensors = {}
+    for path, wanted in stage_keys:
+        with safe_open(path, framework="pt", device="cpu") as handle:
+            for key in wanted:
+                tensors[key] = handle.get_tensor(key)
+                loaded += 1
+                pct = 15.0 + 40.0 * (loaded / total)
+                if pct - last_pct >= 6.0 or loaded == total:
+                    last_pct = pct
+                    _emit_progress(pct, f"Reading stage tensors ({loaded}/{total})")
     return tensors
 
 
@@ -391,19 +413,27 @@ def _build_pipeline_stage(model_dir, rank, world_size, layer_start, layer_end, d
         shares = [float(s.get("share_pct", 1.0 / world_size)) for s in args["distributed"]["shards"]]
         layer_start, layer_end = _partition_layers_local(len(all_layers), shares)[rank]
 
+    _emit_progress(12, f"Preparing layers [{layer_start},{layer_end})/{len(all_layers)}")
     tensors = _load_stage_tensors(model_dir, rank, world_size, layer_start, layer_end)
     stage_layers = torch.nn.ModuleList()
-    for global_idx in range(layer_start, layer_end):
+    stage_count = max(1, layer_end - layer_start)
+    last_layer_pct = 55.0
+    for idx, global_idx in enumerate(range(layer_start, layer_end)):
         layer = all_layers[global_idx]
         _load_module_weights(layer, tensors, [_detect_layer_prefix(tensors, global_idx)], dev, dtype)
         if hasattr(layer, "self_attn") and hasattr(layer.self_attn, "layer_idx"):
             layer.self_attn.layer_idx = global_idx - layer_start
         stage_layers.append(layer)
+        pct = 55.0 + 33.0 * ((idx + 1) / stage_count)
+        if pct - last_layer_pct >= 6.0 or idx + 1 == stage_count:
+            last_layer_pct = pct
+            _emit_progress(pct, f"Loading GPU layers ({idx + 1}/{stage_count})")
 
     rotary = _init_rotary_on_device(rotary, cfg, dev)
     stage_embed, stage_norm, stage_lm_head = _load_stage_io_modules(
         rank, world_size, embed, norm, lm_head, tensors, tie_embeddings, dev, dtype
     )
+    _emit_progress(92, f"Stage layers [{layer_start},{layer_end})/{len(all_layers)} on GPU")
     alloc_gib = (torch.cuda.memory_allocated(dev) / (1024**3)) if dev.type == "cuda" else 0.0
     print(
         f"Pipeline stage rank={rank}/{world_size} loaded layers=[{layer_start},{layer_end})/{len(all_layers)} "
@@ -674,9 +704,11 @@ def _run_pipeline_gang(dist_cfg, rank, dev, dtype):
     )
     next_peer = next((s for s in shards if s["rank"] == rank + 1), None)
     if rank > 0:
+        _emit_progress(100, "Ready (pipeline worker)")
         _pipeline_worker_loop(stage, my_shard["port"], next_peer)
         return
 
+    _emit_progress(95, "Connecting to pipeline peers")
     tokenizer = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
     next_sock = _connect_peer(next_peer["address"], next_peer["port"])
     _send_msg(next_sock, {"op": "ping"})
@@ -685,6 +717,7 @@ def _run_pipeline_gang(dist_cfg, rank, dev, dtype):
 
     os.makedirs(args["requests"], exist_ok=True)
     os.makedirs(args["responses"], exist_ok=True)
+    _emit_progress(100, "Ready")
     print(f"Ready (pipeline-head world={world_size})", flush=True)
     try:
         while not _should_stop():
@@ -776,13 +809,16 @@ def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
     from transformers import AutoModelForCausalLM
 
     backend = "nccl" if (dev.type == "cuda" and dist_cfg.get("interconnect") != "tcp") else "gloo"
+    _emit_progress(10, f"Initializing torch.distributed ({backend})")
     dist.init_process_group(backend=backend)
     rank, world_size = dist.get_rank(), dist.get_world_size()
 
+    _emit_progress(20, "Loading tensor-parallel weights")
     tokenizer = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
     load_kwargs = {"local_files_only": True, _dtype_kwarg_name(): dtype, "tp_plan": "auto"}
     model = AutoModelForCausalLM.from_pretrained(args["model"], **load_kwargs)
     model.eval()
+    _emit_progress(100, "Ready")
     if rank == 0:
         os.makedirs(args["requests"], exist_ok=True)
         os.makedirs(args["responses"], exist_ok=True)
@@ -813,6 +849,7 @@ def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
 
 
 def main():
+    _emit_progress(5, "Starting distributed serving runtime")
     dist_cfg = args["distributed"]
     rank = int(args.get("rank", os.environ.get("XGPU_NODE_RANK", "0")))
     dev = _select_device()
