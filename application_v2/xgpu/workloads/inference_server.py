@@ -328,6 +328,7 @@ class InferenceServer(AiModelWorkload):
             command=command,
             env=env,
             inputs=folder_inputs(ctx.storage, stored["_model_prefix"], model_files, MODEL_DIR),
+            progress={"pattern": r"XGPU_PROGRESS:([0-9]+(?:\.[0-9]+)?)", "kind": "percent"},
             relay={"requests": REQUESTS_DIR, "responses": RESPONSES_DIR} if rank == 0 else None,
             network=network,
             python=python_runtime(params.python) if params.runtime == "simple-transformers" else None,

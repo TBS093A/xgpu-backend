@@ -120,6 +120,26 @@ class RollbackSchema(BaseModel):
     target_revision_id: str
 
 
+class ReplicaNodeStatusSchema(BaseModel):
+    task_id: int
+    rank: int
+    server_id: int | None = None
+    server_name: str | None = None
+    status: str
+    progress: float = 0.0
+    ready: bool = False
+    stage: str | None = None
+
+
+class ReplicaStatusSchema(BaseModel):
+    job_id: str
+    revision_id: str | None = None
+    status: str
+    progress: float = 0.0
+    ready: bool = False
+    nodes: list[ReplicaNodeStatusSchema] = Field(default_factory=list)
+
+
 class EndpointSchema(BaseModel):
     id: str
     user_id: int
@@ -133,6 +153,9 @@ class EndpointSchema(BaseModel):
     created_at: datetime
     last_request_at: datetime | None
     replicas: list[str]  # ids of the active replica jobs
+    replica_statuses: list[ReplicaStatusSchema] = Field(default_factory=list)
+    is_loading: bool = False
+    loading_progress: float = 1.0
     open_requests: int
     revisions: list[EndpointRevisionSchema] = Field(default_factory=list)
 
@@ -187,6 +210,100 @@ def _present_revision(endpoint: InferenceEndpoint, rev: EndpointRevision) -> End
     )
 
 
+def _extract_stage_from_log(log_tail: str | None) -> str | None:
+    if not log_tail:
+        return None
+    for raw in reversed(log_tail.splitlines()):
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("XGPU_STAGE:"):
+            return line[len("XGPU_STAGE:") :].strip()[:120]
+        if line.startswith(("Pipeline stage ", "Pipeline gang handshake", "Loading model:", "Compute-first")):
+            return line[:120]
+        if line.startswith("xgpu-agent: python"):
+            return "Python runtime ready — loading model"
+    return None
+
+
+def _latest_task_attempt(task) -> Any:
+    attempts = list(getattr(task, "attempt_list", None) or ())
+    if not attempts:
+        return None
+    active = [a for a in attempts if a.status in ATTEMPT_ACTIVE]
+    pool = active or attempts
+    return max(pool, key=lambda a: a.id)
+
+
+def _node_loading_status(task, attempt, server_names: dict[int, str]) -> ReplicaNodeStatusSchema:
+    ready = bool(attempt is not None and attempt.ready_at is not None)
+    if ready:
+        status, progress, stage = "READY", 1.0, "Ready"
+    elif attempt is None:
+        status = task.status.value if hasattr(task.status, "value") else str(task.status)
+        progress, stage = 0.0, "Waiting for GPU slot"
+    else:
+        status = attempt.status.value if hasattr(attempt.status, "value") else str(attempt.status)
+        progress = max(0.0, min(0.99, float(attempt.progress or task.progress or 0.0)))
+        stage = _extract_stage_from_log(attempt.log_tail) or (
+            "Assigned — starting agent" if status == "ASSIGNED" else "Downloading model / preparing runtime"
+        )
+    server_id = attempt.server_id if attempt is not None else None
+    return ReplicaNodeStatusSchema(
+        task_id=task.id,
+        rank=int(getattr(task, "rank", 0) or 0),
+        server_id=server_id,
+        server_name=server_names.get(server_id) if server_id is not None else None,
+        status=status,
+        progress=round(progress, 4),
+        ready=ready,
+        stage=stage,
+    )
+
+
+def _present_replicas(db: Session, endpoint: InferenceEndpoint) -> tuple[list[ReplicaStatusSchema], bool, float]:
+    active_jobs = service.active_replicas(endpoint)
+    if not active_jobs:
+        return [], False, 1.0
+
+    server_ids: set[int] = set()
+    latest_by_task: dict[int, Any] = {}
+    for job in active_jobs:
+        for task in job.tasks:
+            att = _latest_task_attempt(task)
+            latest_by_task[task.id] = att
+            if att is not None and att.server_id is not None:
+                server_ids.add(att.server_id)
+
+    server_names = (
+        dict(db.query(Server.id, Server.name).filter(Server.id.in_(server_ids)).all()) if server_ids else {}
+    )
+    statuses: list[ReplicaStatusSchema] = []
+    for job in active_jobs:
+        ordered_tasks = sorted(job.tasks, key=lambda t: (int(getattr(t, "rank", 0) or 0), t.id))
+        nodes = [_node_loading_status(t, latest_by_task.get(t.id), server_names) for t in ordered_tasks]
+        ready = bool(nodes) and all(n.ready for n in nodes)
+        progress = 1.0 if ready else (sum(n.progress for n in nodes) / len(nodes) if nodes else 0.0)
+        rep_status = (
+            "READY"
+            if ready
+            else ("LOADING" if any(n.status in ("RUNNING", "ASSIGNED", "READY") for n in nodes) else "PENDING")
+        )
+        statuses.append(
+            ReplicaStatusSchema(
+                job_id=job.id,
+                revision_id=job.revision_id,
+                status=rep_status,
+                progress=round(progress, 4),
+                ready=ready,
+                nodes=nodes,
+            )
+        )
+    is_loading = any(not r.ready for r in statuses)
+    overall = sum(r.progress for r in statuses) / len(statuses)
+    return statuses, is_loading, round(overall, 4)
+
+
 def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
     open_requests = (
         db.query(EndpointRequest)
@@ -196,6 +313,7 @@ def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
         )
         .count()
     )
+    replica_statuses, is_loading, loading_progress = _present_replicas(db, endpoint)
     return EndpointSchema(
         id=endpoint.id,
         user_id=endpoint.user_id,
@@ -208,7 +326,10 @@ def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
         idle_seconds=endpoint.idle_seconds,
         created_at=endpoint.created_at,
         last_request_at=endpoint.last_request_at,
-        replicas=[job.id for job in service.active_replicas(endpoint)],
+        replicas=[r.job_id for r in replica_statuses],
+        replica_statuses=replica_statuses,
+        is_loading=is_loading,
+        loading_progress=loading_progress,
         open_requests=open_requests,
         revisions=[_present_revision(endpoint, r) for r in endpoint.revisions],
     )

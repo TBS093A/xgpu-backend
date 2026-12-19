@@ -499,6 +499,7 @@ def attempt_event(  # noqa: C901, PLR0912
             or any(str(line).lstrip().startswith("Ready (") for line in (event.log_lines or ()))
         ):
             attempt.ready_at = now
+            service.report_progress(db, attempt, 1.0, None)
         if event.status == "SUCCEEDED":
             service.complete_attempt(db, storage, attempt, now)
         elif event.status == "FAILED":

@@ -685,32 +685,84 @@ def _build_multimodal_engine(target_device, model_kwargs, use_device_map, quant,
     return ("multimodal", (model, processor))
 
 
+def _emit_progress(pct, stage=None):
+    val = max(0.0, min(100.0, float(pct)))
+    if stage:
+        print(f"XGPU_STAGE:{stage}", flush=True)
+    print(f"XGPU_PROGRESS:{val:.1f}", flush=True)
+
+
+def _track_loading_progress(low=20.0, high=92.0):
+    """Context manager wrapping tqdm.auto.tqdm during model loading to emit XGPU_PROGRESS milestones."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        try:
+            import tqdm.auto as _tqdm_auto
+        except Exception:
+            yield
+            return
+        orig_cls = _tqdm_auto.tqdm
+        state = {"last": low - 5.0}
+
+        class _ProgressTqdm(orig_cls):
+            def update(self, n=1):
+                res = super().update(n)
+                total = getattr(self, "total", None)
+                if total and total > 0:
+                    frac = min(1.0, max(0.0, float(self.n) / float(total)))
+                    pct = low + (high - low) * frac
+                    if pct - state["last"] >= 4.0 or frac >= 1.0:
+                        state["last"] = pct
+                        _emit_progress(pct, f"Loading weights ({int(self.n)}/{int(total)})")
+                return res
+
+        _tqdm_auto.tqdm = _ProgressTqdm
+        try:
+            yield
+        finally:
+            _tqdm_auto.tqdm = orig_cls
+
+    return _ctx()
+
+
 def _build_engine():
     runtime = args.get("runtime", "simple-transformers")
+    _emit_progress(5, f"Initializing {runtime} runtime")
     if runtime == "vllm":
         return _build_vllm_engine()
     target = device()
     compute_dtype = _select_dtype(target)
+    _emit_progress(12, "Planning device map & quantization")
     model_kwargs, use_device_map, quant, vram_bytes, weight_bytes = _build_load_options(target, compute_dtype)
-    if args["task"] == "text-generation" and _is_multimodal_config(args["model"]):
-        return _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
-    pipe_kwargs = {
-        "model": args["model"],
-        "model_kwargs": model_kwargs,
-    }
-    if use_device_map:
-        pipe_kwargs["device_map"] = "auto"
-        model_kwargs.pop("device_map", None)
-    else:
-        pipe_kwargs["device"] = target
-    try:
-        return ("transformers", pipeline(PIPELINES[args["task"]], **pipe_kwargs))
-    except ValueError:
-        if args["task"] == "text-generation":
-            if use_device_map:
-                model_kwargs["device_map"] = "auto"
-            return _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
-        raise
+    _emit_progress(18, "Loading model weights")
+    with _track_loading_progress(20.0, 92.0):
+        if args["task"] == "text-generation" and _is_multimodal_config(args["model"]):
+            res = _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
+            _emit_progress(96, "Finalizing multimodal runtime")
+            return res
+        pipe_kwargs = {
+            "model": args["model"],
+            "model_kwargs": model_kwargs,
+        }
+        if use_device_map:
+            pipe_kwargs["device_map"] = "auto"
+            model_kwargs.pop("device_map", None)
+        else:
+            pipe_kwargs["device"] = target
+        try:
+            res = ("transformers", pipeline(PIPELINES[args["task"]], **pipe_kwargs))
+            _emit_progress(96, "Finalizing transformers pipeline")
+            return res
+        except ValueError:
+            if args["task"] == "text-generation":
+                if use_device_map:
+                    model_kwargs["device_map"] = "auto"
+                res = _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
+                _emit_progress(96, "Finalizing multimodal runtime")
+                return res
+            raise
 
 
 def _answer_vllm_step(engine, data, name):
@@ -809,6 +861,7 @@ for _sig in (signal.SIGTERM, signal.SIGINT):
 engine_kind, run = _build_engine()
 os.makedirs(args["requests"], exist_ok=True)
 os.makedirs(args["responses"], exist_ok=True)
+_emit_progress(100, "Ready")
 print(f"Ready ({engine_kind})", flush=True)
 while not _should_stop():
     names = sorted(

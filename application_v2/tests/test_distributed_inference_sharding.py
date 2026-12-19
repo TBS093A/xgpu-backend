@@ -203,6 +203,8 @@ def test_inference_server_plan_and_assignment_for_2node_pipeline_and_tensor():
 
     assert a0.relay is not None
     assert a1.relay is None
+    assert a0.progress == {"pattern": r"XGPU_PROGRESS:([0-9]+(?:\.[0-9]+)?)", "kind": "percent"}
+    assert a1.progress == {"pattern": r"XGPU_PROGRESS:([0-9]+(?:\.[0-9]+)?)", "kind": "percent"}
     assert a0.network is not None and a1.network is not None
     args0 = extract_command_args(a0.command)
     args1 = extract_command_args(a1.command)
@@ -246,3 +248,36 @@ def test_distributed_serve_helpers_match_backend_partition_and_framing():
     finally:
         s1.close()
         s2.close()
+
+
+def test_endpoint_loading_stage_parser_and_node_status():
+    from datetime import datetime, timezone
+
+    from xgpu.endpoints.api import _extract_stage_from_log, _node_loading_status
+
+    assert _extract_stage_from_log("foo\nXGPU_STAGE:Loading GPU layers (9/17)\nXGPU_PROGRESS:72.5\n") == (
+        "Loading GPU layers (9/17)"
+    )
+    assert _extract_stage_from_log("xgpu-agent: python 3.12 environment ready\n") == (
+        "Python runtime ready — loading model"
+    )
+    task = SimpleNamespace(id=1, rank=0, status=SimpleNamespace(value="RUNNING"), progress=0.45)
+    att = SimpleNamespace(
+        id=10,
+        server_id=4,
+        status=SimpleNamespace(value="RUNNING"),
+        progress=0.65,
+        ready_at=None,
+        log_tail="XGPU_STAGE:Reading stage tensors (120/200)\nXGPU_PROGRESS:65.0\n",
+    )
+    loading = _node_loading_status(task, att, {4: "windows-desktop-001"})
+    assert loading.ready is False
+    assert loading.progress == 0.65
+    assert loading.server_name == "windows-desktop-001"
+    assert loading.stage == "Reading stage tensors (120/200)"
+
+    att.ready_at = datetime.now(timezone.utc)
+    ready = _node_loading_status(task, att, {4: "windows-desktop-001"})
+    assert ready.ready is True
+    assert ready.progress == 1.0
+    assert ready.stage == "Ready"
