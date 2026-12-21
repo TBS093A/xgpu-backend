@@ -66,6 +66,7 @@ from xgpu.workloads.inputs import (
 )
 from xgpu.workloads.outputs import METRICS_FILE, dataset_prefix, register_dataset, stored_metrics
 from xgpu.workloads.python_runtime import python_runtime
+from xgpu.workloads.script_runner import torchrun_command
 
 # torchrun's rendezvous port on rank 0: one per job, so two gangs can share a node
 BASE_PORT, PORTS = 29_500, 500
@@ -177,17 +178,18 @@ class PytorchDdp(Workload):
         multi_node = params.nodes > 1
         if multi_node and not (master and master.address):
             raise WorkloadError("The master node of the gang has no address")
-        command = [
-            "torchrun",
+        torchrun_args = [
             f"--nnodes={params.nodes}",
             f"--nproc_per_node={params.gpus_per_node}",
             "--rdzv-backend=c10d",
             f"--rdzv-endpoint={master.address if multi_node else '127.0.0.1'}:{port}",
             f"--rdzv-id={ctx.job.id}",
+            f"--rdzv-conf=is_host={'true' if rank == 0 else 'false'}",
             f"--max-restarts={params.max_restarts}",
             f"{CODE_DIR}/{params.entrypoint}",
             *params.args,
         ]
+        command = torchrun_command(torchrun_args)
         inputs = folder_inputs(ctx.storage, stored["_code_prefix"], stored["_code_files"], CODE_DIR)
         if "_data_files" in stored:
             inputs += folder_inputs(ctx.storage, stored["_data_prefix"], stored["_data_files"], DATA_DIR)

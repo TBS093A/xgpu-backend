@@ -105,6 +105,14 @@ def test_pytorch_ddp_sets_use_libuv_zero_and_supports_network_subnet():
     assert assignment.env["XGPU_WORLD_SIZE"] == "2"
     assert assignment.env["XGPU_MASTER_ADDR"] == "10.0.10.1"
     assert assignment.network == {"mode": "site", "ports": [int(assignment.env["XGPU_MASTER_PORT"])]}
+    assert assignment.command[:2] == ["python", "-c"]
+    ast.parse(assignment.command[2])
+    assert "c10d_rendezvous_backend" in assignment.command[2]
+    assert "--rdzv-conf=is_host=true" in assignment.command[3:]
+
+    ctx_rank1 = SimpleNamespace(job=job, task=peers[1].task, attempt=SimpleNamespace(id=2), peers=peers, storage=_DummyStorage())
+    assignment_r1 = PytorchDdp().build_assignment(ctx_rank1)
+    assert "--rdzv-conf=is_host=false" in assignment_r1.command[3:]
 
 
 def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():

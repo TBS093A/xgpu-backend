@@ -13,6 +13,7 @@ import ast
 import base64
 import json
 import zlib
+from collections.abc import Sequence
 
 from xgpu.workloads.base import WORK_ROOT
 
@@ -55,6 +56,43 @@ def encode_script_body(script: str) -> str:
     )
 
 
+# Universal torchrun wrapper: PyTorch 2.4/2.5's c10d_rendezvous_backend._create_tcp_store()
+# calls TCPStore(...) without forwarding USE_LIBUV=0, which crashes on PyTorch builds compiled
+# without libuv (notably official Windows wheels). Wrapping TCPStore transparently falls back
+# to use_libuv=False and exports USE_LIBUV=0 for child ranks while preserving native libuv on
+# platforms that support it.
+TORCHRUN_COMPAT_SNIPPET = """import os, sys, torch.distributed as _dist
+_orig_store = _dist.TCPStore
+def _xgpu_tcp_store(*a, **kw):
+    if os.environ.get("USE_LIBUV") == "0":
+        kw.setdefault("use_libuv", False)
+    try:
+        return _orig_store(*a, **kw)
+    except RuntimeError as _exc:
+        if "use_libuv" in str(_exc) and kw.get("use_libuv", True) is not False:
+            os.environ["USE_LIBUV"] = "0"
+            kw["use_libuv"] = False
+            return _orig_store(*a, **kw)
+        raise
+_dist.TCPStore = _xgpu_tcp_store
+import torch.distributed.elastic.rendezvous.c10d_rendezvous_backend as _c10d_rdzv
+_c10d_rdzv.TCPStore = _xgpu_tcp_store
+try:
+    import torch.distributed.elastic.rendezvous.static_tcp_rendezvous as _static_rdzv
+    _static_rdzv.TCPStore = _xgpu_tcp_store
+except Exception:
+    pass
+from torch.distributed.run import main as _torchrun_main
+sys.argv = ["torchrun", *sys.argv[1:]]
+_torchrun_main()
+"""
+
+
+def torchrun_command(args: Sequence[str]) -> list[str]:
+    """Launch ``torch.distributed.run`` with automatic ``TCPStore(use_libuv=False)`` fallback."""
+    return ["python", "-c", TORCHRUN_COMPAT_SNIPPET, *args]
+
+
 def inline_python_command(script: str, args: dict) -> list[str]:
     """``python -c`` with ``ARGS`` defined in front of ``script`` (paths rebased for native agents)."""
     return ["python", "-c", f"{args_binding(args)}{encode_script_body(script)}"]
@@ -72,8 +110,9 @@ def torchrun_inline_command(
     """Run an inline script across local or multi-node GPUs via ``torch.distributed.run``.
 
     Writes the script to a unique file inside the attempt's own ``XGPU_WORK_ROOT`` (avoiding
-    cross-attempt filename collisions on shared native hosts) and invokes ``sys.executable -m
-    torch.distributed.run`` so managed ``uv`` venvs work without ``torchrun`` on ``PATH``.
+    cross-attempt filename collisions on shared native hosts) and invokes ``sys.executable -c
+    TORCHRUN_COMPAT_SNIPPET`` so managed ``uv`` venvs work without ``torchrun`` on ``PATH`` and
+    non-libuv PyTorch builds (e.g. Windows) automatically fall back cleanly.
     """
     payload = f"{args_binding(args)}{encode_script_body(script)}"
     if nnodes > 1 and rdzv_endpoint:
@@ -95,7 +134,7 @@ def torchrun_inline_command(
         "    with os.fdopen(fd, 'w', encoding='utf-8') as handle:\n"
         f"        handle.write({payload!r})\n"
         "    rc = subprocess.call([\n"
-        "        sys.executable, '-m', 'torch.distributed.run',\n"
+        f"        sys.executable, '-c', {TORCHRUN_COMPAT_SNIPPET!r},\n"
         f"        *{dist_flags!r}, path,\n"
         "    ])\n"
         "finally:\n"

@@ -69,13 +69,15 @@ def test_ranks_start_together_with_the_master_address_of_rank_0(api):
     assert (first["rank"], second["rank"], first["group_size"]) == (0, 1, 2)
     port = master_port(job_id)
     for rank, assignment in enumerate((first, second)):
-        assert assignment["command"] == [
-            "torchrun",
+        assert assignment["command"][:2] == ["python", "-c"]
+        assert "torch.distributed.run" in assignment["command"][2]
+        assert assignment["command"][3:] == [
             "--nnodes=2",
             "--nproc_per_node=4",
             "--rdzv-backend=c10d",
             f"--rdzv-endpoint=10.8.0.1:{port}",
             f"--rdzv-id={job_id}",
+            f"--rdzv-conf=is_host={'true' if rank == 0 else 'false'}",
             "--max-restarts=2",
             "/work/in/code/train.py",
             "--lr",
