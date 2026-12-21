@@ -115,14 +115,16 @@ def test_pytorch_ddp_sets_use_libuv_zero_and_supports_network_subnet():
     assert "--rdzv-conf=is_host=false" in assignment_r1.command[3:]
 
 
-def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypatch):
+def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypatch, tmp_path):
+    import os
     import sys
     import types
+    from pathlib import Path
 
     from xgpu.workloads.script_runner import TORCHRUN_COMPAT_SNIPPET
 
     class FakeTCPStore:
-        def __init__(self, host, port, *, use_libuv=True, **kwargs):
+        def __init__(self, host, port, *args, use_libuv=True, **kwargs):
             if use_libuv:
                 raise RuntimeError("use_libuv was requested but PyTorch was built without libuv support")
             self.host = host
@@ -132,6 +134,8 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
     torch_mod = types.ModuleType("torch")
     dist_mod = types.ModuleType("torch.distributed")
     dist_mod.TCPStore = FakeTCPStore
+    rdzv_child_mod = types.ModuleType("torch.distributed.rendezvous")
+    rdzv_child_mod.TCPStore = FakeTCPStore
     elastic_mod = types.ModuleType("torch.distributed.elastic")
     rdzv_mod = types.ModuleType("torch.distributed.elastic.rendezvous")
     c10d_mod = types.ModuleType("torch.distributed.elastic.rendezvous.c10d_rendezvous_backend")
@@ -145,13 +149,24 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
         store = c10d_mod.TCPStore("10.0.0.1", 29500)
         assert isinstance(store, dist_mod.TCPStore)
         assert store.use_libuv is False
+        assert os.environ.get("USE_LIBUV") == "0"
+        # Simulate child worker startup importing generated sitecustomize.py from PYTHONPATH
+        compat_dir = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0])
+        site_py = compat_dir / "sitecustomize.py"
+        assert site_py.is_file()
+        exec(compile(site_py.read_text(encoding="utf-8"), str(site_py), "exec"), {})
+        child_store = rdzv_child_mod.TCPStore("10.0.0.1", 29500, 2, False, 30)
+        assert isinstance(child_store, dist_mod.TCPStore)
+        assert child_store.use_libuv is False
         called["argv"] = list(sys.argv)
+        called["compat_dir"] = compat_dir
 
     run_mod.main = fake_main
 
     for name, mod in (
         ("torch", torch_mod),
         ("torch.distributed", dist_mod),
+        ("torch.distributed.rendezvous", rdzv_child_mod),
         ("torch.distributed.elastic", elastic_mod),
         ("torch.distributed.elastic.rendezvous", rdzv_mod),
         ("torch.distributed.elastic.rendezvous.c10d_rendezvous_backend", c10d_mod),
@@ -159,11 +174,14 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
         ("torch.distributed.run", run_mod),
     ):
         monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setenv("XGPU_WORK_ROOT", str(tmp_path))
     monkeypatch.delenv("USE_LIBUV", raising=False)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     monkeypatch.setattr(sys, "argv", ["-c", "--nnodes=2", "train.py"])
 
     exec(compile(TORCHRUN_COMPAT_SNIPPET, "<test-torchrun>", "exec"), {})
     assert called["argv"] == ["torchrun", "--nnodes=2", "train.py"]
+    assert not called["compat_dir"].exists()  # cleaned up in finally
 
 
 def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():

@@ -57,11 +57,25 @@ def encode_script_body(script: str) -> str:
 
 
 # Universal torchrun wrapper: PyTorch 2.4/2.5's c10d_rendezvous_backend._create_tcp_store()
-# calls TCPStore(...) without forwarding USE_LIBUV=0, which crashes on PyTorch builds compiled
-# without libuv (notably official Windows wheels). Wrapping TCPStore transparently falls back
-# to use_libuv=False and exports USE_LIBUV=0 for child ranks while preserving native libuv on
-# platforms that support it.
-TORCHRUN_COMPAT_SNIPPET = """import os, sys, torch.distributed as _dist
+# AND child-worker rendezvous._create_c10d_store() (TORCHELASTIC_USE_AGENT_STORE=True branch)
+# call TCPStore(...) without forwarding USE_LIBUV=0, which crashes on PyTorch builds compiled
+# without libuv (notably official Windows wheels). Wrapping TCPStore in the parent launcher AND
+# installing a per-attempt sitecustomize.py on PYTHONPATH for child ranks transparently falls
+# back to use_libuv=False while preserving native libuv on platforms that support it.
+_CHILD_SITECUSTOMIZE = """import os
+if os.environ.get("USE_LIBUV") == "0":
+    try:
+        import torch.distributed as _d, torch.distributed.rendezvous as _r
+        _orig = _d.TCPStore
+        def _compat(*a, **kw):
+            kw.setdefault("use_libuv", False)
+            return _orig(*a, **kw)
+        _r.TCPStore = _compat
+    except Exception:
+        pass
+"""
+
+TORCHRUN_COMPAT_SNIPPET = f"""import os, shutil, sys, tempfile, torch.distributed as _dist
 _orig_store = _dist.TCPStore
 def _xgpu_tcp_store(*a, **kw):
     if os.environ.get("USE_LIBUV") == "0":
@@ -82,9 +96,19 @@ try:
     _static_rdzv.TCPStore = _xgpu_tcp_store
 except Exception:
     pass
-from torch.distributed.run import main as _torchrun_main
-sys.argv = ["torchrun", *sys.argv[1:]]
-_torchrun_main()
+_root = os.environ.get("XGPU_WORK_ROOT") or tempfile.gettempdir()
+os.makedirs(_root, exist_ok=True)
+_compat_dir = tempfile.mkdtemp(prefix=".xgpu_torchcompat_", dir=_root)
+try:
+    with open(os.path.join(_compat_dir, "sitecustomize.py"), "w", encoding="utf-8") as _f:
+        _f.write({_CHILD_SITECUSTOMIZE!r})
+    _prev_pp = os.environ.get("PYTHONPATH")
+    os.environ["PYTHONPATH"] = _compat_dir + (os.pathsep + _prev_pp if _prev_pp else "")
+    from torch.distributed.run import main as _torchrun_main
+    sys.argv = ["torchrun", *sys.argv[1:]]
+    _torchrun_main()
+finally:
+    shutil.rmtree(_compat_dir, ignore_errors=True)
 """
 
 
