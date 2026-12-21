@@ -135,6 +135,8 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
     torch_mod = types.ModuleType("torch")
     dist_mod = types.ModuleType("torch.distributed")
     dist_mod.TCPStore = FakeTCPStore
+    # Mirror real PyTorch where `from .rendezvous import rendezvous` shadows the submodule attribute.
+    dist_mod.rendezvous = lambda *a, **kw: None
     rdzv_child_mod = types.ModuleType("torch.distributed.rendezvous")
     rdzv_child_mod.TCPStore = FakeTCPStore
     elastic_mod = types.ModuleType("torch.distributed.elastic")
@@ -151,7 +153,8 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
     marker = tmp_path / "ran.txt"
     target_script = user_dir / "train.py"
     target_script.write_text(
-        "import sys, torch.distributed as d, torch.distributed.rendezvous as r\n"
+        "import sys, torch.distributed as d\n"
+        "r = sys.modules['torch.distributed.rendezvous']\n"
         "s = r.TCPStore('10.0.0.1', 29500, 2, False, 30)\n"
         "assert isinstance(s, d.TCPStore) and s.use_libuv is False\n"
         f"open({str(marker)!r}, 'w').write(' '.join(sys.argv))\n",

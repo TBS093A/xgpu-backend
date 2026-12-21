@@ -63,9 +63,12 @@ def encode_script_body(script: str) -> str:
 # executing child ranks through a tiny runpy bootstrap guarantees torch.distributed.rendezvous
 # uses use_libuv=False across every Python distribution (including uv/standalone venvs) while
 # staying a no-op on Linux platforms with native libuv support.
-_WORKER_BOOTSTRAP = """import os, runpy, sys
+_WORKER_BOOTSTRAP = """import importlib, os, runpy, sys
 if os.environ.get("USE_LIBUV") == "0":
-    import torch.distributed as _d, torch.distributed.rendezvous as _r
+    import torch.distributed as _d
+    # torch.distributed.__init__ shadows the submodule with the function `rendezvous`, so look up
+    # the real module via importlib / sys.modules instead of `import torch.distributed.rendezvous as _r`.
+    _r = sys.modules.get("torch.distributed.rendezvous") or importlib.import_module("torch.distributed.rendezvous")
     _orig = _d.TCPStore
     def _compat(*a, **kw):
         kw.setdefault("use_libuv", False)
