@@ -74,7 +74,7 @@ def _xgpu_tcp_store(*a, **kw):
             kw["use_libuv"] = False
             return _orig_store(*a, **kw)
         raise
-_dist.TCPStore = _xgpu_tcp_store
+# Keep _dist.TCPStore as the real class so dynamic_rendezvous's isinstance(store, dist.TCPStore) succeeds.
 import torch.distributed.elastic.rendezvous.c10d_rendezvous_backend as _c10d_rdzv
 _c10d_rdzv.TCPStore = _xgpu_tcp_store
 try:
