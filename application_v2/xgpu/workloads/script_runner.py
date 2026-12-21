@@ -74,6 +74,31 @@ if os.environ.get("USE_LIBUV") == "0":
         kw.setdefault("use_libuv", False)
         return _orig(*a, **kw)
     _r.TCPStore = _compat
+# On Windows, Gloo's libuv lookupAddrForIface() picks the first interface address (typically an
+# unroutable IPv6 link-local fe80:: without zone scope ID), hanging connectFullMesh indefinitely.
+# Binding ProcessGroupGloo directly via create_device(hostname=XGPU_BIND_ADDRESS) forces IPv4 on
+# the backend-selected shared fabric while leaving Linux NCCL/Gloo untouched.
+_bind_ip = os.environ.get("XGPU_BIND_ADDRESS")
+if sys.platform == "win32" and _bind_ip:
+    _c10d = sys.modules.get("torch.distributed.distributed_c10d") or importlib.import_module("torch.distributed.distributed_c10d")
+    _orig_gloo = getattr(_c10d, "ProcessGroupGloo", None)
+    if _orig_gloo is not None and hasattr(_orig_gloo, "_Options") and hasattr(_orig_gloo, "create_device"):
+        class _GlooMeta(type):
+            def __instancecheck__(cls, inst):
+                return isinstance(inst, _orig_gloo)
+            def __getattr__(cls, name):
+                return getattr(_orig_gloo, name)
+        class _GlooIPv4(metaclass=_GlooMeta):
+            def __new__(cls, store, rank, size, timeout=None, *a, **kw):
+                if isinstance(timeout, _orig_gloo._Options):
+                    return _orig_gloo(store, rank, size, timeout)
+                _opts = _orig_gloo._Options()
+                _opts._devices = [_orig_gloo.create_device(hostname=_bind_ip)]
+                _opts._threads = 2
+                if timeout is not None:
+                    _opts._timeout = timeout
+                return _orig_gloo(store, rank, size, _opts)
+        _c10d.ProcessGroupGloo = _GlooIPv4
 _target = sys.argv[1]
 sys.argv = [_target, *sys.argv[2:]]
 sys.path[0] = os.path.dirname(os.path.abspath(_target))

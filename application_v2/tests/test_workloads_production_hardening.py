@@ -204,6 +204,57 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
     assert not called["boot_path"].exists()  # cleaned up in finally
 
 
+def test_worker_bootstrap_binds_windows_gloo_to_ipv4_bind_address(monkeypatch, tmp_path):
+    import runpy
+    import sys
+    import types
+
+    from xgpu.workloads.script_runner import _WORKER_BOOTSTRAP
+
+    class FakeOptions:
+        def __init__(self):
+            self._devices = []
+            self._threads = 0
+            self._timeout = None
+
+    class FakeGloo:
+        _Options = FakeOptions
+        created_hosts = []
+        init_calls = []
+
+        @staticmethod
+        def create_device(hostname="", interface=""):
+            FakeGloo.created_hosts.append((hostname, interface))
+            return f"dev:{hostname}"
+
+        def __init__(self, store, rank, size, opts):
+            FakeGloo.init_calls.append((rank, size, opts._devices, opts._timeout))
+
+    c10d_mod = types.ModuleType("torch.distributed.distributed_c10d")
+    c10d_mod.ProcessGroupGloo = FakeGloo
+    monkeypatch.setitem(sys.modules, "torch.distributed.distributed_c10d", c10d_mod)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("XGPU_BIND_ADDRESS", "192.168.18.227")
+    monkeypatch.delenv("USE_LIBUV", raising=False)
+
+    boot = tmp_path / "boot.py"
+    boot.write_text(_WORKER_BOOTSTRAP, encoding="utf-8")
+    target = tmp_path / "train.py"
+    target.write_text(
+        "import sys\n"
+        "c10d = sys.modules['torch.distributed.distributed_c10d']\n"
+        "pg = c10d.ProcessGroupGloo('store', 0, 2, timeout=30)\n"
+        "assert isinstance(pg, c10d.ProcessGroupGloo)\n"
+        "assert c10d.ProcessGroupGloo._Options is not None\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", [str(boot), str(target)])
+    runpy.run_path(str(boot), run_name="__main__")
+
+    assert FakeGloo.created_hosts == [("192.168.18.227", "")]
+    assert FakeGloo.init_calls == [(0, 2, ["dev:192.168.18.227"], 30)]
+
+
 def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():
     params = BlenderSyntheticParams(model_id=1, images=10, images_per_task=10, device="AUTO")
     cmd = BlenderSynthetic().build_command(params, 0, 9)
