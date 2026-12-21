@@ -115,6 +115,57 @@ def test_pytorch_ddp_sets_use_libuv_zero_and_supports_network_subnet():
     assert "--rdzv-conf=is_host=false" in assignment_r1.command[3:]
 
 
+def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypatch):
+    import sys
+    import types
+
+    from xgpu.workloads.script_runner import TORCHRUN_COMPAT_SNIPPET
+
+    class FakeTCPStore:
+        def __init__(self, host, port, *, use_libuv=True, **kwargs):
+            if use_libuv:
+                raise RuntimeError("use_libuv was requested but PyTorch was built without libuv support")
+            self.host = host
+            self.port = port
+            self.use_libuv = use_libuv
+
+    torch_mod = types.ModuleType("torch")
+    dist_mod = types.ModuleType("torch.distributed")
+    dist_mod.TCPStore = FakeTCPStore
+    elastic_mod = types.ModuleType("torch.distributed.elastic")
+    rdzv_mod = types.ModuleType("torch.distributed.elastic.rendezvous")
+    c10d_mod = types.ModuleType("torch.distributed.elastic.rendezvous.c10d_rendezvous_backend")
+    c10d_mod.TCPStore = FakeTCPStore
+    static_mod = types.ModuleType("torch.distributed.elastic.rendezvous.static_tcp_rendezvous")
+    static_mod.TCPStore = FakeTCPStore
+    run_mod = types.ModuleType("torch.distributed.run")
+    called = {}
+
+    def fake_main():
+        store = c10d_mod.TCPStore("10.0.0.1", 29500)
+        assert isinstance(store, dist_mod.TCPStore)
+        assert store.use_libuv is False
+        called["argv"] = list(sys.argv)
+
+    run_mod.main = fake_main
+
+    for name, mod in (
+        ("torch", torch_mod),
+        ("torch.distributed", dist_mod),
+        ("torch.distributed.elastic", elastic_mod),
+        ("torch.distributed.elastic.rendezvous", rdzv_mod),
+        ("torch.distributed.elastic.rendezvous.c10d_rendezvous_backend", c10d_mod),
+        ("torch.distributed.elastic.rendezvous.static_tcp_rendezvous", static_mod),
+        ("torch.distributed.run", run_mod),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.delenv("USE_LIBUV", raising=False)
+    monkeypatch.setattr(sys, "argv", ["-c", "--nnodes=2", "train.py"])
+
+    exec(compile(TORCHRUN_COMPAT_SNIPPET, "<test-torchrun>", "exec"), {})
+    assert called["argv"] == ["torchrun", "--nnodes=2", "train.py"]
+
+
 def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():
     params = BlenderSyntheticParams(model_id=1, images=10, images_per_task=10, device="AUTO")
     cmd = BlenderSynthetic().build_command(params, 0, 9)
