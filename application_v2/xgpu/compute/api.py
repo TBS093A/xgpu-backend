@@ -15,19 +15,26 @@ from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable, load_removable
 from xgpu.authz.policy import SERVERS, visible
 from xgpu.clock import utcnow
+from xgpu.compute.capabilities import (
+    list_capability_catalog,
+    normalize_capabilities,
+    update_server_capabilities,
+)
 from xgpu.compute.drain import drain_active_attempts
 from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState, validate_lifecycle_transition
 from xgpu.compute.live import present_server, present_servers
-from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType
+from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType, WorkerType
 from xgpu.compute.network import discover_network_groups
 from xgpu.compute.pools import can_manage_pool
 from xgpu.compute.provisioning import create_server_provision, get_server_provision, list_server_provisions
 from xgpu.compute.schemas import (
+    CapabilityCatalogItemSchema,
     NetworkPreferenceUpdateSchema,
     NodeDrainRequestSchema,
     NodeLifecycleReasonSchema,
     NodeQuarantineRequestSchema,
     NodeUnquarantineRequestSchema,
+    ServerCapabilitiesUpdateSchema,
     ServerCreateSchema,
     ServerProvisionCreateSchema,
     ServerProvisionResponseSchema,
@@ -112,6 +119,11 @@ def create_server(
         raise HTTPException(status_code=400, detail="Worker type must be specified for AI servers")
     _validate_pool_assignment(db, current_user, data.pool_id)
     payload = data.model_dump(mode="json")
+    raw_capabilities = payload.pop("capabilities", None)
+    if raw_capabilities is not None:
+        normalized_caps = normalize_capabilities(raw_capabilities)
+        payload["capabilities"] = normalized_caps
+        payload["capabilities_override"] = list(normalized_caps)
     server = Server(user_id=current_user.id, status=ServerStatus.OFFLINE, ram="0", site="default", **payload)
     token = server.issue_token()
     db.add(server)
@@ -146,11 +158,25 @@ def update_server(
     server = load_editable(db, current_user, SERVERS, server_id)
     if "pool_id" in changes:
         _validate_pool_assignment(db, current_user, changes["pool_id"])
+    has_capabilities = "capabilities" in changes
+    raw_capabilities = changes.pop("capabilities", None)
     for field, value in changes.items():
         setattr(server, field, value)
+    if server.type == ServerType.AI and server.worker_type is None:
+        server.worker_type = WorkerType.MASTER
+    elif server.type == ServerType.RENDER:
+        server.worker_type = None
+    if has_capabilities:
+        if raw_capabilities is None:
+            server.capabilities_override = None
+            server.capabilities = list(server.reported_capabilities or ())
+        else:
+            normalized_caps = normalize_capabilities(raw_capabilities)
+            server.capabilities = normalized_caps
+            server.capabilities_override = list(normalized_caps)
     db.commit()
     db.refresh(server)
-    return ServerResponseSchema.model_validate(server)
+    return present_server(db, server)
 
 
 @router.delete("/servers/{server_id}")
@@ -173,6 +199,34 @@ def get_servers(
     page = paginate(visible(db, principal, SERVERS), params, Server.id)
     page["items"] = present_servers(db, page["items"])
     return page
+
+
+@router.get("/servers/capabilities/catalog", response_model=list[CapabilityCatalogItemSchema])
+def get_capability_catalog(
+    _principal: Principal = Depends(require_principal("servers:read")),
+):
+    """List all registered workload capabilities grouped by AI, RENDER, and GENERAL."""
+    return list_capability_catalog()
+
+
+@router.patch("/servers/{server_id}/capabilities", response_model=ServerResponseSchema)
+def patch_server_capabilities(
+    server_id: int,
+    data: ServerCapabilitiesUpdateSchema,
+    principal: Principal = Depends(require_principal("servers:write")),
+    db: Session = Depends(get_db),
+):
+    """Replace, incrementally modify, or reset a compute node's workload capabilities."""
+    server = update_server_capabilities(
+        db,
+        principal,
+        server_id,
+        capabilities=data.capabilities,
+        add=data.add,
+        remove=data.remove,
+        reset_to_agent=data.reset_to_agent,
+    )
+    return present_server(db, server)
 
 
 @router.get("/servers/networks")

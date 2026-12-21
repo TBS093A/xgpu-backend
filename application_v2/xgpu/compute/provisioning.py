@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from xgpu.audit.service import record_audit
 from xgpu.auth.principal import Principal
 from xgpu.authz.policy import SERVERS, can_edit, can_read
+from xgpu.compute.capabilities import merge_provisioned_capabilities
 from xgpu.compute.models import Server, ServerProvision
 from xgpu.config import get_settings
 from xgpu.errors import AccessDeniedError, InvalidInputError, NotFoundError
@@ -277,8 +278,7 @@ def record_provision_event(
     if row.status == "SUCCEEDED" and row.kind == "python_runtime" and (row.spec or {}).get("preset") == "ai-default":
         server = db.get(Server, server_id)
         if server is not None:
-            merged_caps = sorted(set(server.capabilities or ()) | set(AI_WORKLOAD_CAPABILITIES))
-            server.capabilities = merged_caps
+            merged_caps = merge_provisioned_capabilities(server, AI_WORKLOAD_CAPABILITIES)
             row.result = {**(row.result or {}), "enabled_capabilities": merged_caps}
 
     emit(

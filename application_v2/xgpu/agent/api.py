@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from xgpu.admission.images import ImageAdmissionDenied, ImageAdmissionMode, check_image_admission
 from xgpu.auth.deps import get_current_server
 from xgpu.clock import utcnow
+from xgpu.compute.capabilities import apply_agent_capabilities
 from xgpu.compute.lifecycle import NodeLifecycleState
 from xgpu.compute.models import Server, ServerStatus
 from xgpu.compute.network import (
@@ -119,7 +120,7 @@ def update_self(
         server.cpu = data.cpu
     if data.ram is not None:
         server.ram = data.ram
-    server.capabilities = sorted(set(data.capabilities))
+    apply_agent_capabilities(server, data.capabilities)
     if data.site:
         server.site = data.site
     if data.network_interfaces is not None:

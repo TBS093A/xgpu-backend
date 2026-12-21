@@ -85,11 +85,13 @@ class ServerCreateSchema(BaseModel):
     region: str | None = Field(default=None, max_length=64)
     labels: dict[str, str] | None = None
     taints: list[TaintSchema] | None = None
+    capabilities: list[str] | None = None
 
 
 class ServerUpdateSchema(BaseModel):
     name: str | None = None
     type: ServerType | None = None
+    worker_type: WorkerType | None = None
     description: str | None = None
     is_shared: bool | None = None
     tasks_limit: int | None = None
@@ -97,6 +99,7 @@ class ServerUpdateSchema(BaseModel):
     region: str | None = Field(default=None, max_length=64)
     labels: dict[str, str] | None = None
     taints: list[TaintSchema] | None = None
+    capabilities: list[str] | None = None
 
 
 class ActiveWorkloadSchema(BaseModel):
@@ -137,6 +140,8 @@ class ServerResponseSchema(BaseModel):
     labels: dict | None = None
     taints: list[dict] | None = None
     capabilities: list[str] | None = None
+    reported_capabilities: list[str] | None = None
+    capabilities_override: list[str] | None = None
     address: str | None = None
     public_ip: str | None = None
     network_interfaces: list[dict] | None = None
@@ -170,6 +175,38 @@ class ServerWithTokenSchema(ServerResponseSchema):
 class NetworkPreferenceUpdateSchema(BaseModel):
     server_ids: list[int] = Field(min_length=1, max_length=256)
     preferred_subnet: str | None = Field(default=None, max_length=64)
+
+
+class ServerCapabilitiesUpdateSchema(BaseModel):
+    """Replace, incrementally modify, or reset a compute node's workload capabilities."""
+
+    capabilities: list[str] | None = Field(
+        default=None,
+        max_length=64,
+        description="Full replacement list of workload capabilities (sets an operator override)",
+    )
+    add: list[str] | None = Field(
+        default=None,
+        max_length=64,
+        description="Workload capabilities to add to the node's current effective list",
+    )
+    remove: list[str] | None = Field(
+        default=None,
+        max_length=64,
+        description="Workload capabilities to remove from the node's current effective list",
+    )
+    reset_to_agent: bool = Field(
+        default=False,
+        description="Clear operator override and revert to the node agent's last reported capabilities",
+    )
+
+
+class CapabilityCatalogItemSchema(BaseModel):
+    name: str
+    label: str
+    category: Literal["AI", "RENDER", "GENERAL"]
+    description: str
+    internal: bool = False
 
 
 class NodeLifecycleReasonSchema(BaseModel):

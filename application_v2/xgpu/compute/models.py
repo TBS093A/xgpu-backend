@@ -123,7 +123,9 @@ class Server(Base):
     pool_id = Column(Integer, ForeignKey("compute_pools.id", ondelete="SET NULL"), nullable=True, index=True)
     labels = Column(JSON, nullable=True)
     taints = Column(JSON, nullable=True)  # node-level taints combined with pool taints (S03)
-    capabilities = Column(JSON, nullable=True)  # workload type names this node can run
+    capabilities = Column(JSON, nullable=True)  # effective workload type names this node can run
+    reported_capabilities = Column(JSON, nullable=True)  # last workload list reported by the node's agent
+    capabilities_override = Column(JSON, nullable=True)  # operator-managed override (None = follow agent)
     # Where the other nodes of its site reach it (e.g. its WireGuard overlay IP): gangs need one
     address = Column(String(255), nullable=True)
     # Auto-discovered active NICs reported by the agent + public egress IP observed on PUT /self
