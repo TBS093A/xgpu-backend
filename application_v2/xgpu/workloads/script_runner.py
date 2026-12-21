@@ -60,22 +60,24 @@ def encode_script_body(script: str) -> str:
 # AND child-worker rendezvous._create_c10d_store() (TORCHELASTIC_USE_AGENT_STORE=True branch)
 # call TCPStore(...) without forwarding USE_LIBUV=0, which crashes on PyTorch builds compiled
 # without libuv (notably official Windows wheels). Wrapping TCPStore in the parent launcher AND
-# installing a per-attempt sitecustomize.py on PYTHONPATH for child ranks transparently falls
-# back to use_libuv=False while preserving native libuv on platforms that support it.
-_CHILD_SITECUSTOMIZE = """import os
+# executing child ranks through a tiny runpy bootstrap guarantees torch.distributed.rendezvous
+# uses use_libuv=False across every Python distribution (including uv/standalone venvs) while
+# staying a no-op on Linux platforms with native libuv support.
+_WORKER_BOOTSTRAP = """import os, runpy, sys
 if os.environ.get("USE_LIBUV") == "0":
-    try:
-        import torch.distributed as _d, torch.distributed.rendezvous as _r
-        _orig = _d.TCPStore
-        def _compat(*a, **kw):
-            kw.setdefault("use_libuv", False)
-            return _orig(*a, **kw)
-        _r.TCPStore = _compat
-    except Exception:
-        pass
+    import torch.distributed as _d, torch.distributed.rendezvous as _r
+    _orig = _d.TCPStore
+    def _compat(*a, **kw):
+        kw.setdefault("use_libuv", False)
+        return _orig(*a, **kw)
+    _r.TCPStore = _compat
+_target = sys.argv[1]
+sys.argv = [_target, *sys.argv[2:]]
+sys.path[0] = os.path.dirname(os.path.abspath(_target))
+runpy.run_path(_target, run_name="__main__")
 """
 
-TORCHRUN_COMPAT_SNIPPET = f"""import os, shutil, sys, tempfile, torch.distributed as _dist
+TORCHRUN_COMPAT_SNIPPET = f"""import os, sys, tempfile, torch.distributed as _dist
 _orig_store = _dist.TCPStore
 def _xgpu_tcp_store(*a, **kw):
     if os.environ.get("USE_LIBUV") == "0":
@@ -98,17 +100,22 @@ except Exception:
     pass
 _root = os.environ.get("XGPU_WORK_ROOT") or tempfile.gettempdir()
 os.makedirs(_root, exist_ok=True)
-_compat_dir = tempfile.mkdtemp(prefix=".xgpu_torchcompat_", dir=_root)
+_fd, _boot = tempfile.mkstemp(prefix=".xgpu_worker_", suffix=".py", dir=_root)
 try:
-    with open(os.path.join(_compat_dir, "sitecustomize.py"), "w", encoding="utf-8") as _f:
-        _f.write({_CHILD_SITECUSTOMIZE!r})
-    _prev_pp = os.environ.get("PYTHONPATH")
-    os.environ["PYTHONPATH"] = _compat_dir + (os.pathsep + _prev_pp if _prev_pp else "")
+    with os.fdopen(_fd, "w", encoding="utf-8") as _f:
+        _f.write({_WORKER_BOOTSTRAP!r})
+    _args = list(sys.argv[1:])
+    _idx = next((_i for _i, _a in enumerate(_args) if not _a.startswith("-")), None)
+    if _idx is not None:
+        _args.insert(_idx, _boot)
     from torch.distributed.run import main as _torchrun_main
-    sys.argv = ["torchrun", *sys.argv[1:]]
+    sys.argv = ["torchrun", *_args]
     _torchrun_main()
 finally:
-    shutil.rmtree(_compat_dir, ignore_errors=True)
+    try:
+        os.remove(_boot)
+    except OSError:
+        pass
 """
 
 
