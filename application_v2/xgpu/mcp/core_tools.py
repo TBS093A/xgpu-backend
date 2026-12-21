@@ -29,9 +29,14 @@ from xgpu.catalog.schemas import (
     HuggingFacePullCreateSchema,
 )
 from xgpu.clock import utcnow
-from xgpu.compute.live import present_servers
+from xgpu.compute.capabilities import list_capability_catalog, update_server_capabilities
+from xgpu.compute.live import present_server, present_servers
 from xgpu.compute.provisioning import create_server_provision, get_server_provision
-from xgpu.compute.schemas import ServerProvisionCreateSchema, ServerProvisionResponseSchema
+from xgpu.compute.schemas import (
+    ServerCapabilitiesUpdateSchema,
+    ServerProvisionCreateSchema,
+    ServerProvisionResponseSchema,
+)
 from xgpu.config import get_settings
 from xgpu.endpoints import service as endpoints_service
 from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, InferenceEndpoint
@@ -230,6 +235,45 @@ def _handle_list_servers(
     rows = visible(db, principal, SERVERS).order_by(SERVERS.model.id.asc()).limit(limit).all()
     items = [srv.model_dump(mode="json") for srv in present_servers(db, rows)]
     return {"items": items, "count": len(items)}, f"Found {len(items)} compute node(s)"
+
+
+def _handle_update_server_capabilities(
+    db: Session,
+    principal: Principal,
+    _storage: Storage,
+    _hf_client: HuggingFaceClient,
+    arguments: dict[str, Any],
+    _project_id: int | None,
+) -> tuple[dict[str, Any], str]:
+    raw_server_id = arguments.get("server_id")
+    if raw_server_id is None or isinstance(raw_server_id, bool):
+        raise InvalidInputError("Missing or invalid integer argument 'server_id'")
+    try:
+        server_id = int(raw_server_id)
+    except (TypeError, ValueError):
+        raise InvalidInputError("Missing or invalid integer argument 'server_id'") from None
+    payload = {k: v for k, v in arguments.items() if k != "server_id"}
+    try:
+        req = ServerCapabilitiesUpdateSchema.model_validate(payload)
+    except PydanticValidationError as exc:
+        raise InvalidInputError(str(exc)) from None
+    server = update_server_capabilities(
+        db,
+        principal,
+        server_id,
+        capabilities=req.capabilities,
+        add=req.add,
+        remove=req.remove,
+        reset_to_agent=req.reset_to_agent,
+    )
+    presented = present_server(db, server).model_dump(mode="json")
+    structured = {
+        "server": presented,
+        "available_workloads": list_capability_catalog(),
+    }
+    mode = "reset to agent-reported" if req.reset_to_agent else "updated"
+    caps_text = ", ".join(presented.get("capabilities") or []) or "(none)"
+    return structured, f"Capabilities {mode} on server #{server.id} ({server.name}): {caps_text}"
 
 
 def _serialize_endpoint(db: Session, endpoint: InferenceEndpoint) -> dict[str, Any]:
@@ -529,6 +573,46 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
             },
         },
         handler=_handle_list_servers,
+    ),
+    CoreMcpTool(
+        name="compute.update_server_capabilities",
+        description=(
+            "Update, add, remove, or reset workload capabilities on a GPU compute node (e.g. "
+            "batch-inference, inference-server, image-generation, lora-finetune, pytorch-ddp, diloco, "
+            "blender-render, blender-synthetic, video-encode). Takes effect immediately in the scheduler "
+            "and persists across agent restarts until reset_to_agent=true."
+        ),
+        required_scopes=("servers:write",),
+        mode="sync",
+        mutating=True,
+        input_schema={
+            "type": "object",
+            "required": ["server_id"],
+            "properties": {
+                "server_id": {"type": "integer", "description": "Target compute node ID"},
+                "capabilities": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Full replacement list of workload capability names",
+                },
+                "add": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Capabilities to add to the node's current list",
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Capabilities to remove from the node's current list",
+                },
+                "reset_to_agent": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Clear manual override and revert to agent-reported capabilities",
+                },
+            },
+        },
+        handler=_handle_update_server_capabilities,
     ),
     CoreMcpTool(
         name="compute.provision_server",

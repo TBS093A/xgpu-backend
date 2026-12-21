@@ -1167,6 +1167,44 @@
     "title": "BudgetReserveIn",
     "type": "object"
    },
+   "CapabilityCatalogItemSchema": {
+    "properties": {
+     "category": {
+      "enum": [
+       "AI",
+       "RENDER",
+       "GENERAL"
+      ],
+      "title": "Category",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "internal": {
+      "default": false,
+      "title": "Internal",
+      "type": "boolean"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "category",
+     "description"
+    ],
+    "title": "CapabilityCatalogItemSchema",
+    "type": "object"
+   },
    "CapabilityInvokeSchema": {
     "properties": {
      "caller_plugin_id": {
@@ -7486,8 +7524,83 @@
     "title": "SecretRotateSchema",
     "type": "object"
    },
+   "ServerCapabilitiesUpdateSchema": {
+    "description": "Replace, incrementally modify, or reset a compute node's workload capabilities.",
+    "properties": {
+     "add": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 64,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Workload capabilities to add to the node's current effective list",
+      "title": "Add"
+     },
+     "capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 64,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Full replacement list of workload capabilities (sets an operator override)",
+      "title": "Capabilities"
+     },
+     "remove": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 64,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Workload capabilities to remove from the node's current effective list",
+      "title": "Remove"
+     },
+     "reset_to_agent": {
+      "default": false,
+      "description": "Clear operator override and revert to the node agent's last reported capabilities",
+      "title": "Reset To Agent",
+      "type": "boolean"
+     }
+    },
+    "title": "ServerCapabilitiesUpdateSchema",
+    "type": "object"
+   },
    "ServerCreateSchema": {
     "properties": {
+     "capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capabilities"
+     },
      "description": {
       "title": "Description",
       "type": "string"
@@ -7830,6 +7943,20 @@
       ],
       "title": "Capabilities"
      },
+     "capabilities_override": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capabilities Override"
+     },
      "checks_failed": {
       "default": 0,
       "title": "Checks Failed",
@@ -8091,6 +8218,20 @@
       ],
       "title": "Region"
      },
+     "reported_capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reported Capabilities"
+     },
      "reputation": {
       "default": 0.5,
       "title": "Reputation",
@@ -8175,6 +8316,20 @@
    },
    "ServerUpdateSchema": {
     "properties": {
+     "capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capabilities"
+     },
      "description": {
       "anyOf": [
        {
@@ -8274,6 +8429,16 @@
       "anyOf": [
        {
         "$ref": "#/components/schemas/ServerType"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "worker_type": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WorkerType"
        },
        {
         "type": "null"
@@ -8403,6 +8568,20 @@
       ],
       "title": "Capabilities"
      },
+     "capabilities_override": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capabilities Override"
+     },
      "checks_failed": {
       "default": 0,
       "title": "Checks Failed",
@@ -8663,6 +8842,20 @@
        }
       ],
       "title": "Region"
+     },
+     "reported_capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reported Capabilities"
      },
      "reputation": {
       "default": 0.5,
@@ -20035,6 +20228,37 @@
     ]
    }
   },
+  "/servers/capabilities/catalog": {
+   "get": {
+    "description": "List all registered workload capabilities grouped by AI, RENDER, and GENERAL.",
+    "operationId": "get_capability_catalog_servers_capabilities_catalog_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/CapabilityCatalogItemSchema"
+         },
+         "title": "Response Get Capability Catalog Servers Capabilities Catalog Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Capability Catalog",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
   "/servers/networks": {
    "get": {
     "description": "Discover shared network fabrics across visible GPU nodes, grouped by subnet + NAT/site locality.",
@@ -20293,6 +20517,64 @@
      }
     ],
     "summary": "Update Server",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
+  "/servers/{server_id}/capabilities": {
+   "patch": {
+    "description": "Replace, incrementally modify, or reset a compute node's workload capabilities.",
+    "operationId": "patch_server_capabilities_servers__server_id__capabilities_patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "server_id",
+      "required": true,
+      "schema": {
+       "title": "Server Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ServerCapabilitiesUpdateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServerResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Patch Server Capabilities",
     "tags": [
      "servers"
     ]
