@@ -7693,7 +7693,7 @@
     "type": "object"
    },
    "ServerProvisionCreateSchema": {
-    "description": "Request to remotely install/pre-warm a runtime, pull a workload image, or verify host tools.",
+    "description": "Request to remotely install/pre-warm a runtime, host tools, pull an image, or verify tools.",
     "properties": {
      "image": {
       "anyOf": [
@@ -7712,7 +7712,8 @@
       "enum": [
        "python_runtime",
        "docker_image",
-       "verify_tools"
+       "verify_tools",
+       "install_tools"
       ],
       "title": "Kind",
       "type": "string"

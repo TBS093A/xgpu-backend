@@ -140,3 +140,79 @@ def test_mcp_core_tools_provision_server_and_poll(api):
         headers=alice,
     ).json()
     assert status_call["result"]["structuredContent"]["status"] == "PENDING"
+
+
+def test_install_tools_provisioning_allowlist_and_auto_capabilities(api):
+    alice = api.user("alice")
+    node = api.server(alice, capabilities=("batch-inference",))
+
+    # Disallowed tools and empty lists are rejected (422)
+    assert (
+        api.client.post(
+            f"/servers/{node['id']}/provisions",
+            json={"kind": "install_tools", "tools": ["bash"]},
+            headers=alice,
+        ).status_code
+        == 422
+    )
+    assert (
+        api.client.post(
+            f"/servers/{node['id']}/provisions",
+            json={"kind": "install_tools", "tools": []},
+            headers=alice,
+        ).status_code
+        == 422
+    )
+
+    # Valid install_tools directive for blender + ffmpeg
+    created = api.client.post(
+        f"/servers/{node['id']}/provisions",
+        json={"kind": "install_tools", "tools": ["Blender", "ffmpeg", "blender"]},
+        headers=alice,
+    )
+    assert created.status_code == 200, created.text
+    prov = created.json()
+    assert prov["kind"] == "install_tools"
+    assert prov["spec"] == {"tools": ["blender", "ffmpeg"]}
+
+    hb = api.heartbeat(node)
+    assert len(hb["provisions"]) == 1
+    assert hb["provisions"][0]["kind"] == "install_tools"
+    assert hb["provisions"][0]["tools"] == ["blender", "ffmpeg"]
+
+    # Agent reports SUCCEEDED -> blender-render, blender-synthetic, video-encode auto-enabled
+    done = api.client.post(
+        f"/agent/v1/provisions/{prov['id']}/events",
+        json={
+            "status": "SUCCEEDED",
+            "log_lines": ["xgpu-agent: installed blender", "xgpu-agent: installed ffmpeg"],
+            "result": {"runner": "native", "tools": {"blender": "/tools/blender", "ffmpeg": "/tools/ffmpeg"}},
+        },
+        headers=node["agent"],
+    )
+    assert done.status_code == 200, done.text
+    polled = api.client.get(f"/servers/provisions/{prov['id']}", headers=alice)
+    assert polled.status_code == 200, polled.text
+    enabled = polled.json()["result"]["enabled_capabilities"]
+    for cap in ("batch-inference", "blender-render", "blender-synthetic", "video-encode"):
+        assert cap in enabled
+
+    srv = api.client.get(f"/servers/{node['id']}", headers=alice).json()
+    for cap in ("batch-inference", "blender-render", "blender-synthetic", "video-encode"):
+        assert cap in srv["capabilities"]
+
+    # MCP compute.provision_server accepts kind="install_tools"
+    mcp_call = api.client.post(
+        "/mcp",
+        json={
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "compute.provision_server",
+                "arguments": {"server_id": node["id"], "kind": "install_tools", "tools": ["ffmpeg"]},
+            },
+        },
+        headers=alice,
+    ).json()
+    assert "error" not in mcp_call, mcp_call
+    assert mcp_call["result"]["structuredContent"]["provision"]["spec"] == {"tools": ["ffmpeg"]}

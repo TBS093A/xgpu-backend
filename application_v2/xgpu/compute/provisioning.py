@@ -31,6 +31,12 @@ _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,299}$")
 _TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED"})
 _MAX_LOG_LINES = 200
 
+INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg"})
+TOOL_WORKLOAD_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "blender": ("blender-render", "blender-synthetic"),
+    "ffmpeg": ("video-encode",),
+}
+
 
 def _validate_packages(packages: list[str]) -> list[str]:
     cleaned: list[str] = []
@@ -61,6 +67,24 @@ def _validate_tools(tools: list[str]) -> list[str]:
             cleaned.append(tool)
     if not cleaned:
         raise InvalidInputError("verify_tools requires at least one tool name")
+    return cleaned
+
+
+def _validate_install_tools(tools: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in tools:
+        tool = raw.strip().lower()
+        if not tool:
+            continue
+        if tool not in INSTALLABLE_TOOLS:
+            allowed = ", ".join(sorted(INSTALLABLE_TOOLS))
+            raise InvalidInputError(f"Tool {raw!r} cannot be installed remotely; allowed tools: {allowed}")
+        if tool not in seen:
+            seen.add(tool)
+            cleaned.append(tool)
+    if not cleaned:
+        raise InvalidInputError("install_tools requires at least one tool name (blender, ffmpeg)")
     return cleaned
 
 
@@ -131,6 +155,8 @@ def _build_provision_spec(
         return {"image": _validate_image(image)}
     if kind == "verify_tools":
         return {"tools": _validate_tools(tools)}
+    if kind == "install_tools":
+        return {"tools": _validate_install_tools(tools)}
     raise InvalidInputError(f"Unsupported provision kind {kind!r}")
 
 
@@ -238,6 +264,30 @@ def pending_provisions_for_agent(db: Session, server_id: int) -> list[dict[str, 
     return directives
 
 
+def _unlocked_capabilities_for_provision(row: ServerProvision) -> tuple[str, ...]:
+    spec = row.spec or {}
+    if row.kind == "python_runtime" and spec.get("preset") == "ai-default":
+        return tuple(AI_WORKLOAD_CAPABILITIES)
+    if row.kind == "install_tools":
+        unlocked: list[str] = []
+        for tool in spec.get("tools") or ():
+            unlocked.extend(TOOL_WORKLOAD_CAPABILITIES.get(str(tool).lower(), ()))
+        return tuple(dict.fromkeys(unlocked))
+    return ()
+
+
+def _apply_unlocked_capabilities(db: Session, server_id: int, row: ServerProvision) -> None:
+    if row.status != "SUCCEEDED":
+        return
+    unlocked = _unlocked_capabilities_for_provision(row)
+    if not unlocked:
+        return
+    server = db.get(Server, server_id)
+    if server is not None:
+        merged_caps = merge_provisioned_capabilities(server, unlocked)
+        row.result = {**(row.result or {}), "enabled_capabilities": merged_caps}
+
+
 def record_provision_event(
     db: Session,
     server_id: int,
@@ -275,11 +325,7 @@ def record_provision_event(
     if result is not None:
         row.result = dict(result)
 
-    if row.status == "SUCCEEDED" and row.kind == "python_runtime" and (row.spec or {}).get("preset") == "ai-default":
-        server = db.get(Server, server_id)
-        if server is not None:
-            merged_caps = merge_provisioned_capabilities(server, AI_WORKLOAD_CAPABILITIES)
-            row.result = {**(row.result or {}), "enabled_capabilities": merged_caps}
+    _apply_unlocked_capabilities(db, server_id, row)
 
     emit(
         db,

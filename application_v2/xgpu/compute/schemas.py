@@ -243,9 +243,9 @@ class ServerVerificationRecordSchema(BaseModel):
 
 
 class ServerProvisionCreateSchema(BaseModel):
-    """Request to remotely install/pre-warm a runtime, pull a workload image, or verify host tools."""
+    """Request to remotely install/pre-warm a runtime, host tools, pull an image, or verify tools."""
 
-    kind: Literal["python_runtime", "docker_image", "verify_tools"] = "python_runtime"
+    kind: Literal["python_runtime", "docker_image", "verify_tools", "install_tools"] = "python_runtime"
     preset: Literal["ai-default", "custom"] | None = Field(
         default="ai-default",
         description="For python_runtime: 'ai-default' includes torch + AI_PACKAGES, 'custom' installs only packages",

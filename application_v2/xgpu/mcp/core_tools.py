@@ -618,6 +618,7 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
         name="compute.provision_server",
         description=(
             "Command a GPU node's agent to pre-install a managed Python AI runtime (uv + torch + packages), "
+            "install official native host tools (blender, ffmpeg) on Windows/Linux (or pull their Docker images), "
             "pull a workload Docker image, or verify native host tools ahead of distributed jobs."
         ),
         required_scopes=("servers:write",),
@@ -630,7 +631,7 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
                 "server_id": {"type": "integer", "description": "Target compute node ID"},
                 "kind": {
                     "type": "string",
-                    "enum": ["python_runtime", "docker_image", "verify_tools"],
+                    "enum": ["python_runtime", "install_tools", "docker_image", "verify_tools"],
                     "default": "python_runtime",
                 },
                 "preset": {"type": "string", "enum": ["ai-default", "custom"], "default": "ai-default"},
@@ -638,7 +639,11 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
                 "torch_version": {"type": "string"},
                 "packages": {"type": "array", "items": {"type": "string"}},
                 "image": {"type": "string"},
-                "tools": {"type": "array", "items": {"type": "string"}},
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Tool names to verify or install (for install_tools: blender, ffmpeg)",
+                },
             },
         },
         handler=_handle_provision_server,
