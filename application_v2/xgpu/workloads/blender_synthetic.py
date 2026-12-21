@@ -49,7 +49,7 @@ from xgpu.workloads.blender import (
 )
 from xgpu.workloads.inputs import dataset_files, dataset_inputs, local_path, pick, readable_dataset
 from xgpu.workloads.outputs import dataset_prefix, index_chunks, register_dataset
-from xgpu.workloads.script_runner import args_binding
+from xgpu.workloads.script_runner import args_binding, encode_script_body
 
 SCRIPT = (Path(__file__).parent / "blender_scripts" / "synthetic.py").read_text()
 HDRI_EXTENSIONS = frozenset({"hdr", "exr"})
@@ -192,7 +192,7 @@ class BlenderSynthetic(BlenderWorkload):
         settings = "\n".join(["import bpy", "s = bpy.context.scene", *scene_settings(params)])
         args = self.script_args(params, start, end, backgrounds)
         arguments = args_binding(args)
-        return blender_command(params, f"{settings}\n{arguments}{SCRIPT}", [])
+        return blender_command(params, f"{settings}\n{arguments}{encode_script_body(SCRIPT)}", [])
 
     def build_assignment(self, ctx: AssignmentContext) -> Assignment:
         params: BlenderSyntheticParams = self.parse(ctx.job.params)

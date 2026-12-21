@@ -91,6 +91,11 @@ class PytorchDdpParams(BaseModel):
     accelerator_vendor: str | None = Field(default=None, max_length=32)
     accelerator_models: list[str] = Field(default_factory=list, max_length=16)
     preferred_accelerator_models: list[str] = Field(default_factory=list, max_length=16)
+    network_subnet: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional preferred shared CIDR subnet for multi-node communication (default: auto fastest)",
+    )
     python: str | None = Field(
         default=None,
         max_length=16,
@@ -197,7 +202,12 @@ class PytorchDdp(Workload):
             command=command,
             env={
                 **OFFLINE_ENV,
+                # PyTorch 2.5 Windows builds lack libuv for c10d TCPStore; disabling libuv works on both Linux and Windows.
+                "USE_LIBUV": "0",
                 "XGPU_NODE_RANK": str(rank),
+                "XGPU_WORLD_SIZE": str(params.nodes * params.gpus_per_node),
+                "XGPU_MASTER_ADDR": master.address if multi_node else "127.0.0.1",
+                "XGPU_MASTER_PORT": str(port),
                 "XGPU_CODE_DIR": CODE_DIR,
                 "XGPU_DATA_DIR": DATA_DIR,
                 "XGPU_OUTPUT_DIR": WORK_OUT,

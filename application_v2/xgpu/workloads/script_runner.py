@@ -42,7 +42,7 @@ def args_binding(args: dict) -> str:
     return f"{ARGS_PREAMBLE}ARGS = _xgpu_rebase(json.loads({json.dumps(args)!r}))\n"
 
 
-def _encode_script_body(script: str) -> str:
+def encode_script_body(script: str) -> str:
     """Keep short scripts verbatim; zlib+base64 larger scripts to stay under Windows' 32 KB limit."""
     if len(script) <= INLINE_COMPRESS_THRESHOLD:
         return script
@@ -57,7 +57,7 @@ def _encode_script_body(script: str) -> str:
 
 def inline_python_command(script: str, args: dict) -> list[str]:
     """``python -c`` with ``ARGS`` defined in front of ``script`` (paths rebased for native agents)."""
-    return ["python", "-c", f"{args_binding(args)}{_encode_script_body(script)}"]
+    return ["python", "-c", f"{args_binding(args)}{encode_script_body(script)}"]
 
 
 def torchrun_inline_command(
@@ -75,7 +75,7 @@ def torchrun_inline_command(
     cross-attempt filename collisions on shared native hosts) and invokes ``sys.executable -m
     torch.distributed.run`` so managed ``uv`` venvs work without ``torchrun`` on ``PATH``.
     """
-    payload = f"{args_binding(args)}{_encode_script_body(script)}"
+    payload = f"{args_binding(args)}{encode_script_body(script)}"
     if nnodes > 1 and rdzv_endpoint:
         dist_flags = [
             f"--nnodes={int(nnodes)}",
