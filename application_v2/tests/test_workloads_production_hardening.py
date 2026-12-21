@@ -117,6 +117,7 @@ def test_pytorch_ddp_sets_use_libuv_zero_and_supports_network_subnet():
 
 def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypatch, tmp_path):
     import os
+    import runpy
     import sys
     import types
     from pathlib import Path
@@ -145,21 +146,36 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
     run_mod = types.ModuleType("torch.distributed.run")
     called = {}
 
+    user_dir = tmp_path / "code"
+    user_dir.mkdir()
+    marker = tmp_path / "ran.txt"
+    target_script = user_dir / "train.py"
+    target_script.write_text(
+        "import sys, torch.distributed as d, torch.distributed.rendezvous as r\n"
+        "s = r.TCPStore('10.0.0.1', 29500, 2, False, 30)\n"
+        "assert isinstance(s, d.TCPStore) and s.use_libuv is False\n"
+        f"open({str(marker)!r}, 'w').write(' '.join(sys.argv))\n",
+        encoding="utf-8",
+    )
+
     def fake_main():
         store = c10d_mod.TCPStore("10.0.0.1", 29500)
         assert isinstance(store, dist_mod.TCPStore)
         assert store.use_libuv is False
         assert os.environ.get("USE_LIBUV") == "0"
-        # Simulate child worker startup importing generated sitecustomize.py from PYTHONPATH
-        compat_dir = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0])
-        site_py = compat_dir / "sitecustomize.py"
-        assert site_py.is_file()
-        exec(compile(site_py.read_text(encoding="utf-8"), str(site_py), "exec"), {})
-        child_store = rdzv_child_mod.TCPStore("10.0.0.1", 29500, 2, False, 30)
-        assert isinstance(child_store, dist_mod.TCPStore)
-        assert child_store.use_libuv is False
         called["argv"] = list(sys.argv)
-        called["compat_dir"] = compat_dir
+        boot_path = Path(sys.argv[2])
+        assert boot_path.is_file()
+        called["boot_path"] = boot_path
+        # Execute the worker bootstrap exactly as torchrun launches child processes
+        saved_argv = list(sys.argv)
+        saved_path0 = sys.path[0]
+        try:
+            sys.argv = [str(boot_path), *sys.argv[3:]]
+            runpy.run_path(str(boot_path), run_name="__main__")
+        finally:
+            sys.argv = saved_argv
+            sys.path[0] = saved_path0
 
     run_mod.main = fake_main
 
@@ -176,12 +192,13 @@ def test_torchrun_compat_snippet_preserves_tcpstore_type_for_isinstance(monkeypa
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setenv("XGPU_WORK_ROOT", str(tmp_path))
     monkeypatch.delenv("USE_LIBUV", raising=False)
-    monkeypatch.delenv("PYTHONPATH", raising=False)
-    monkeypatch.setattr(sys, "argv", ["-c", "--nnodes=2", "train.py"])
+    monkeypatch.setattr(sys, "argv", ["-c", "--nnodes=2", str(target_script), "--lr", "3e-4"])
 
     exec(compile(TORCHRUN_COMPAT_SNIPPET, "<test-torchrun>", "exec"), {})
-    assert called["argv"] == ["torchrun", "--nnodes=2", "train.py"]
-    assert not called["compat_dir"].exists()  # cleaned up in finally
+    assert called["argv"][:2] == ["torchrun", "--nnodes=2"]
+    assert called["argv"][3:] == [str(target_script), "--lr", "3e-4"]
+    assert marker.read_text() == f"{target_script} --lr 3e-4"
+    assert not called["boot_path"].exists()  # cleaned up in finally
 
 
 def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():
