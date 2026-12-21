@@ -1,0 +1,123 @@
+"""Production hardening tests for image-generation, pytorch-ddp, blender-synthetic, and video-encode."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from xgpu.workloads.blender_synthetic import BlenderSynthetic, BlenderSyntheticParams
+from xgpu.workloads.pytorch_ddp import PytorchDdp, PytorchDdpParams
+from xgpu.workloads.video_encode import EncodeDevice, VideoCodec, VideoEncode, VideoEncodeParams
+
+GENERATE_SCRIPT = (
+    Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "inference_scripts" / "generate.py"
+)
+
+
+def _load_generate_helpers(fake_torch) -> dict:
+    tree = ast.parse(GENERATE_SCRIPT.read_text(encoding="utf-8"))
+    want = {"_select_dtype", "_model_weight_bytes", "_should_use_cpu_offload", "_filter_supported_kwargs"}
+    keep = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in want]
+    ns: dict = {"os": os, "inspect": inspect, "torch": fake_torch}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), str(GENERATE_SCRIPT), "exec"), ns)
+    return ns
+
+
+def test_generate_dtype_offload_and_signature_filtering(tmp_path):
+    fake_torch_ampere = SimpleNamespace(
+        float32="fp32",
+        float16="fp16",
+        bfloat16="bf16",
+        cuda=SimpleNamespace(
+            get_device_capability=lambda idx: (8, 6),
+            is_bf16_supported=lambda: True,
+            mem_get_info=lambda idx: (4 * 1024**3, 6 * 1024**3),
+        ),
+    )
+    fake_torch_maxwell = SimpleNamespace(
+        float32="fp32",
+        float16="fp16",
+        bfloat16="bf16",
+        cuda=SimpleNamespace(
+            get_device_capability=lambda idx: (5, 0),
+            is_bf16_supported=lambda: True,
+            mem_get_info=lambda idx: (4 * 1024**3, 4 * 1024**3),
+        ),
+    )
+
+    h_amp = _load_generate_helpers(fake_torch_ampere)
+    h_max = _load_generate_helpers(fake_torch_maxwell)
+    assert h_amp["_select_dtype"]("cuda") == "bf16"
+    assert h_max["_select_dtype"]("cuda") == "fp16"  # pre-Ampere stays native fp16
+    assert h_amp["_select_dtype"]("cpu") == "fp32"
+
+    # Small model stays on GPU; huge model triggers VRAM-aware CPU offload
+    small_dir = tmp_path / "small"
+    (small_dir / "unet").mkdir(parents=True)
+    (small_dir / "unet" / "model.safetensors").write_bytes(b"x" * 1024)
+    assert h_amp["_model_weight_bytes"](str(small_dir)) == 1024
+    assert h_amp["_should_use_cpu_offload"]("cuda", str(small_dir)) is False
+
+    # Pipeline signature filtering drops unsupported negative_prompt cleanly (e.g. Flux)
+    class _FluxLikePipe:
+        def __call__(self, prompt, num_inference_steps=4, guidance_scale=0.0, width=512, height=512, generator=None):
+            return None
+
+    filtered = h_amp["_filter_supported_kwargs"](
+        _FluxLikePipe(),
+        {"prompt": "cat", "negative_prompt": "blurry", "num_inference_steps": 4, "width": 512},
+    )
+    assert "negative_prompt" not in filtered
+    assert filtered["prompt"] == "cat"
+
+
+def test_pytorch_ddp_sets_use_libuv_zero_and_supports_network_subnet():
+    class _DummyStorage:
+        def presign_get(self, key: str) -> str:
+            return f"https://storage.local/{key}"
+
+        def presign_post(self, prefix: str) -> dict:
+            return {"url": "https://storage.local/upload", "fields": {"key": prefix}}
+
+        def list(self, prefix: str) -> list[str]:
+            return []
+
+    params = PytorchDdpParams(code_dataset_id=1, entrypoint="train.py", nodes=2, network_subnet="10.0.10.0/24")
+    job = SimpleNamespace(
+        id="ddp-job-1234",
+        user_id=1,
+        params={
+            **params.model_dump(mode="json"),
+            "_code_prefix": "u1/code/",
+            "_code_files": ["train.py"],
+        },
+    )
+    peers = [
+        SimpleNamespace(task=SimpleNamespace(rank=0), server=SimpleNamespace(id=4, address="10.0.10.1")),
+        SimpleNamespace(task=SimpleNamespace(rank=1), server=SimpleNamespace(id=5, address="10.0.10.2")),
+    ]
+    ctx = SimpleNamespace(job=job, task=peers[0].task, attempt=SimpleNamespace(id=1), peers=peers, storage=_DummyStorage())
+    assignment = PytorchDdp().build_assignment(ctx)
+    assert assignment.env["USE_LIBUV"] == "0"
+    assert assignment.env["XGPU_WORLD_SIZE"] == "2"
+    assert assignment.env["XGPU_MASTER_ADDR"] == "10.0.10.1"
+    assert assignment.network == {"mode": "site", "ports": [int(assignment.env["XGPU_MASTER_PORT"])]}
+
+
+def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():
+    params = BlenderSyntheticParams(model_id=1, images=10, images_per_task=10, device="AUTO")
+    cmd = BlenderSynthetic().build_command(params, 0, 9)
+    expr = cmd[cmd.index("--python-expr") + 1]
+    assert len(expr) < 12_000  # well below Windows CreateProcessW 32,767 char ceiling
+    ast.parse(expr)
+
+
+def test_video_encode_pads_odd_dimensions_safely_for_yuv420p():
+    params = VideoEncodeParams(render_id=1, codec=VideoCodec.H264, device=EncodeDevice.CPU, quality=20)
+    cmd = VideoEncode().build_command(params, "exr")
+    assert "-vf" in cmd
+    assert cmd[cmd.index("-vf") + 1] == "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+    assert "-apply_trc" in cmd

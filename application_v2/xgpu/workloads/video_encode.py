@@ -144,6 +144,7 @@ class VideoEncode(Workload):
             "ffmpeg", "-hide_banner", "-nostats", "-progress", "pipe:1", "-y",
             *input_flags,
             "-i", f"{WORK_IN}/frames/%06d.{frame_extension}",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", encoder, *quality_args(str(params.quality)),
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         ]  # fmt: skip
