@@ -225,9 +225,16 @@ def test_inference_server_plan_and_assignment_for_2node_pipeline_and_tensor():
     )
     job_tp = SimpleNamespace(id="job-tp-5678", params={**stored, **p_tp.model_dump(mode="json")})
     at0 = wl.build_assignment(AssignmentContext(job=job_tp, task=peers[0].task, attempt=SimpleNamespace(id=3), storage=DummyStorage(), peers=peers))
+    at1 = wl.build_assignment(AssignmentContext(job=job_tp, task=peers[1].task, attempt=SimpleNamespace(id=4), storage=DummyStorage(), peers=peers))
     assert "torch.distributed.run" in at0.command[2]
     assert "--nnodes=2" in at0.command[2]
+    assert "--rdzv-conf=is_host=true" in at0.command[2]
+    assert "--rdzv-conf=is_host=false" in at1.command[2]
+    assert at0.env["USE_LIBUV"] == "0"
+    assert at1.env["USE_LIBUV"] == "0"
     assert at0.relay is not None
+    assert at1.relay is None
+    assert "dist.is_nccl_available()" in wl.distributed_script
 
 
 def test_distributed_serve_helpers_match_backend_partition_and_framing():
