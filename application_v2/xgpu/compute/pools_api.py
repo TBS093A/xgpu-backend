@@ -8,10 +8,11 @@ from sqlalchemy.orm import Session, selectinload
 
 from xgpu.auth.deps import get_current_active_user
 from xgpu.compute.models import ComputePool, ComputePoolAccess
-from xgpu.compute.pools import can_manage_pool, can_use_pool, create_compute_pool
+from xgpu.compute.pools import assign_servers_to_pool, can_manage_pool, can_use_pool, create_compute_pool
 from xgpu.compute.schemas import (
     ComputePoolAccessCreateSchema,
     ComputePoolAccessSchema,
+    ComputePoolAssignNodesSchema,
     ComputePoolCreateSchema,
     ComputePoolResponseSchema,
     ComputePoolUpdateSchema,
@@ -120,6 +121,24 @@ def update_pool(
     )
     db.commit()
     db.refresh(pool)
+    return ComputePoolResponseSchema.model_validate(pool)
+
+
+@router.post("/{pool_id}/nodes", response_model=ComputePoolResponseSchema)
+def merge_pool_nodes(
+    pool_id: int,
+    data: ComputePoolAssignNodesSchema,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Merge one or more compute nodes into an existing ComputePool (optionally pinning their distributed subnet)."""
+    pool = assign_servers_to_pool(
+        db,
+        current_user,
+        pool_id,
+        server_ids=data.server_ids,
+        preferred_subnet=data.preferred_subnet,
+    )
     return ComputePoolResponseSchema.model_validate(pool)
 
 

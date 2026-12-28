@@ -29,6 +29,7 @@ from xgpu.compute.network import (
     normalize_interfaces,
     select_best_shared_network,
 )
+from xgpu.compute.pools import auto_merge_node_into_fabric_pool
 from xgpu.compute.provisioning import pending_provisions_for_agent, record_provision_event
 from xgpu.config import get_settings
 from xgpu.db import get_db
@@ -135,6 +136,7 @@ def update_self(
     )
     if detected_public_ip:
         server.public_ip = detected_public_ip
+    auto_merge_node_into_fabric_pool(db, server)
     if data.labels is not None:
         server.labels = data.labels
     # set every registration: an agent too old to say stays visibly unknown, not a stale version
@@ -148,6 +150,8 @@ def update_self(
         "status": server.status,
         "capabilities": server.capabilities,
         "site": server.site,
+        "pool_id": server.pool_id,
+        "pool_name": server.pool_name,
         "tasks_limit": server.tasks_limit,
     }
 

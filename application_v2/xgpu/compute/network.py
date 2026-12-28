@@ -200,6 +200,25 @@ def _location_key_for_interface(info: Mapping[str, Any], nic: Mapping[str, Any])
     return f"site:{site}", site
 
 
+def node_fabric_keys(node: Any) -> list[tuple[str, str, int]]:
+    """Return distinct ``(location_key, subnet, bandwidth_score)`` pairs for a node, fastest first."""
+    info = _node_info(node)
+    best_by_fabric: dict[tuple[str, str], int] = {}
+    for nic in info["interfaces"]:
+        subnet = str(nic.get("subnet") or "").strip()
+        if not subnet:
+            continue
+        loc_key, _ = _location_key_for_interface(info, nic)
+        score = bandwidth_score(str(nic.get("kind") or "ethernet"), int(nic.get("speed_mbps") or 0))
+        key = (loc_key, subnet)
+        if score > best_by_fabric.get(key, -1):
+            best_by_fabric[key] = score
+    return sorted(
+        [(loc, sub, score) for (loc, sub), score in best_by_fabric.items()],
+        key=lambda item: (-item[2], item[1], item[0]),
+    )
+
+
 def _nodes_share_lan_locality(infos: Sequence[Mapping[str, Any]]) -> bool:
     """True when all nodes can reach each other on a private LAN subnet."""
     explicit_sites = {i["site"] for i in infos if i["site"] != "default"}
@@ -373,6 +392,15 @@ def _build_fabric_record(
     site_label = sorted(sites)[0] if len(sites) == 1 else (", ".join(sorted(sites)) if sites else "default")
     nat_ip = sorted(nat_ips)[0] if len(nat_ips) == 1 else None
     pool_names = sorted({m["pool_name"] for m in members if m.get("pool_name")})
+    pool_counts: dict[tuple[int, str], int] = defaultdict(int)
+    for m in members:
+        if m.get("pool_id") is not None and m.get("pool_name"):
+            pool_counts[(int(m["pool_id"]), str(m["pool_name"]))] += 1
+    fabric_pools = [
+        {"id": pid, "name": pname, "member_count": count}
+        for (pid, pname), count in sorted(pool_counts.items(), key=lambda kv: (-kv[1], kv[0][1]))
+    ]
+    unassigned_server_ids = [m["server_id"] for m in members if m.get("pool_id") is None]
     return {
         "id": f"{loc_key}|{subnet}",
         "location_key": loc_key,
@@ -389,6 +417,8 @@ def _build_fabric_record(
         "is_active_for_distributed": False,
         "preference_mode": "auto",
         "pool_names": pool_names,
+        "pools": fabric_pools,
+        "unassigned_server_ids": unassigned_server_ids,
         "server_ids": [m["server_id"] for m in members],
         "members": members,
     }
