@@ -786,9 +786,12 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
     if rank == 0 and payload.get("stream"):
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
         parts = []
-        thread = threading.Thread(
-            target=lambda: model.generate(**inputs, **gen_kwargs, streamer=streamer), daemon=True
-        )
+
+        def _stream_generate():
+            with torch.no_grad():
+                model.generate(**inputs, **gen_kwargs, streamer=streamer)
+
+        thread = threading.Thread(target=_stream_generate, daemon=True)
         thread.start()
         for piece in streamer:
             if piece:
@@ -798,7 +801,8 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
         _append_chunk(name, [], done=True)
         text = "".join(parts)
     else:
-        with torch.inference_mode():
+        # Use torch.no_grad() (not inference_mode) so PyTorch DTensor/TP in-place collectives succeed.
+        with torch.no_grad():
             out_ids = model.generate(**inputs, **gen_kwargs)
         text = tokenizer.decode(out_ids[0][inputs["input_ids"].shape[-1] :], skip_special_tokens=True)
     return {"text": text, "sharding_strategy": "tensor", "world_size": world_size}
