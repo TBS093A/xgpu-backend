@@ -816,11 +816,40 @@ def _init_tp_device_and_backend(dist_cfg, dev):
     return dev, ("nccl" if nccl_ok else "gloo")
 
 
+def _patch_gloo_device_mesh(backend):
+    """Rewrite PyTorch DeviceMesh's hardcoded ``cuda:nccl`` backend to ``gloo`` when NCCL is unavailable."""
+    if backend != "gloo":
+        return
+    import torch.distributed as dist
+    import torch.distributed.distributed_c10d as _c10d
+
+    try:
+        import torch.distributed.device_mesh as _dm
+    except Exception:
+        _dm = None
+
+    orig_new_group = _c10d.new_group
+
+    def _gloo_new_group(*a, **kw):
+        b = kw.get("backend")
+        if isinstance(b, str) and "nccl" in b.lower():
+            kw["backend"] = "gloo"
+        elif len(a) >= 3 and isinstance(a[2], str) and "nccl" in a[2].lower():
+            a = (*a[:2], "gloo", *a[3:])
+        return orig_new_group(*a, **kw)
+
+    dist.new_group = _gloo_new_group
+    _c10d.new_group = _gloo_new_group
+    if _dm is not None and hasattr(_dm, "new_group"):
+        _dm.new_group = _gloo_new_group
+
+
 def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
     import torch.distributed as dist
     from transformers import AutoModelForCausalLM
 
     dev, backend = _init_tp_device_and_backend(dist_cfg, dev)
+    _patch_gloo_device_mesh(backend)
     _emit_progress(10, f"Initializing torch.distributed ({backend})")
     dist.init_process_group(backend=backend)
     rank, world_size = dist.get_rank(), dist.get_world_size()
