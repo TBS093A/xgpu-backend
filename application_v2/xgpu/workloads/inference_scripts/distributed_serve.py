@@ -804,11 +804,23 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
     return {"text": text, "sharding_strategy": "tensor", "world_size": world_size}
 
 
+def _init_tp_device_and_backend(dist_cfg, dev):
+    import torch.distributed as dist
+
+    if dev.type == "cuda":
+        local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+        if local_rank < torch.cuda.device_count():
+            torch.cuda.set_device(local_rank)
+            dev = torch.device(f"cuda:{local_rank}")
+    nccl_ok = dev.type == "cuda" and dist.is_nccl_available() and dist_cfg.get("interconnect") != "tcp"
+    return dev, ("nccl" if nccl_ok else "gloo")
+
+
 def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
     import torch.distributed as dist
     from transformers import AutoModelForCausalLM
 
-    backend = "nccl" if (dev.type == "cuda" and dist_cfg.get("interconnect") != "tcp") else "gloo"
+    dev, backend = _init_tp_device_and_backend(dist_cfg, dev)
     _emit_progress(10, f"Initializing torch.distributed ({backend})")
     dist.init_process_group(backend=backend)
     rank, world_size = dist.get_rank(), dist.get_world_size()

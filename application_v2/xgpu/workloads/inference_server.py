@@ -312,6 +312,8 @@ class InferenceServer(AiModelWorkload):
         use_distributed_script = shard_plan is not None and params.runtime == "simple-transformers"
         chosen_script = self.distributed_script if use_distributed_script else self.script
         if use_distributed_script and params.sharding_strategy == ShardingStrategy.TENSOR:
+            # PyTorch 2.5 Windows builds lack libuv for c10d TCPStore; disabling libuv works on Linux & Windows.
+            env["USE_LIBUV"] = "0"
             command = torchrun_inline_command(
                 chosen_script,
                 args,
@@ -319,6 +321,7 @@ class InferenceServer(AiModelWorkload):
                 nnodes=shard_plan.world_size,
                 rdzv_endpoint=f"{shard_plan.master_address}:{shard_plan.master_port}",
                 rdzv_id=ctx.job.id,
+                is_host=(rank == 0),
             )
         else:
             command = python_command(chosen_script, args)

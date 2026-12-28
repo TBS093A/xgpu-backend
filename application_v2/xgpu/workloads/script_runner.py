@@ -165,6 +165,7 @@ def torchrun_inline_command(
     nnodes: int = 1,
     rdzv_endpoint: str | None = None,
     rdzv_id: str | None = None,
+    is_host: bool | None = None,
 ) -> list[str]:
     """Run an inline script across local or multi-node GPUs via ``torch.distributed.run``.
 
@@ -182,6 +183,8 @@ def torchrun_inline_command(
             f"--rdzv-endpoint={rdzv_endpoint}",
             f"--rdzv-id={rdzv_id or 'xgpu-gang'}",
         ]
+        if is_host is not None:
+            dist_flags.append(f"--rdzv-conf=is_host={'true' if is_host else 'false'}")
     else:
         dist_flags = ["--standalone", f"--nproc_per_node={int(nproc_per_node)}"]
     launcher = (
