@@ -51,6 +51,17 @@ class ComputePoolUpdateSchema(BaseModel):
     access_policy: PoolAccessPolicy | None = None
 
 
+class ComputePoolAssignNodesSchema(BaseModel):
+    """Merge one or more compute nodes into an existing ComputePool atomically."""
+
+    server_ids: list[int] = Field(min_length=1, max_length=256)
+    preferred_subnet: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional CIDR subnet pinned as preferred_subnet on merged nodes",
+    )
+
+
 class ComputePoolAccessCreateSchema(BaseModel):
     user_id: int | None = None
     role: UserRole | None = None

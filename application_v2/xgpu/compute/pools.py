@@ -12,9 +12,16 @@ from sqlalchemy.orm import Session, selectinload
 from xgpu.audit.service import record_audit
 from xgpu.authz.policy import can_edit
 from xgpu.compute.models import ComputePool, ComputePoolAccess, Server
+from xgpu.compute.network import node_fabric_keys
 from xgpu.errors import AccessDeniedError, ConflictError, InvalidInputError, NotFoundError
+from xgpu.events.outbox import emit, server_topic
 from xgpu.identity.models import User
 from xgpu.scheduling.selectors import PoolAccessPolicy, PoolWorkloadKind
+
+FABRIC_SUBNET_LABEL = "fabric.subnet"
+FABRIC_LOCATION_LABEL = "fabric.location"
+FABRIC_AUTO_MERGE_LABEL = "fabric.auto_merge"
+FABRIC_PIN_SUBNET_LABEL = "fabric.pin_subnet"
 
 
 def can_manage_pool(user: User, pool: ComputePool) -> bool:
@@ -150,3 +157,120 @@ def create_compute_pool(
         .filter(ComputePool.id == pool.id)
         .one()
     )
+
+
+def assign_servers_to_pool(
+    db: Session,
+    user: User,
+    pool_id: int,
+    *,
+    server_ids: Sequence[int],
+    preferred_subnet: str | None = None,
+) -> ComputePool:
+    """Atomically merge one or more editable servers into an existing ComputePool."""
+    pool = db.get(ComputePool, pool_id)
+    if pool is None:
+        raise NotFoundError("Compute pool not found")
+    if not can_manage_pool(user, pool):
+        raise AccessDeniedError("Not enough permissions to manage this compute pool")
+
+    subnet = _normalize_optional_subnet(preferred_subnet)
+    servers = _load_editable_servers(db, user, server_ids)
+    if not servers:
+        raise InvalidInputError("Select at least one server to merge into the compute pool")
+
+    for server in servers:
+        server.pool_id = pool.id
+        if subnet is not None:
+            server.preferred_subnet = subnet
+        emit(db, server_topic(server.id), "server.pool_assigned", server_id=server.id, pool_id=pool.id)
+
+    record_audit(
+        db,
+        actor=user,
+        action="pool.nodes.merged",
+        resource_type="compute_pool",
+        resource_id=pool.id,
+        after={
+            "pool_name": pool.name,
+            "server_ids": [s.id for s in servers],
+            "preferred_subnet": subnet,
+        },
+    )
+    db.commit()
+    return (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == pool.id)
+        .one()
+    )
+
+
+def _pool_matches_fabric(pool: ComputePool, loc_key: str, subnet: str) -> bool:
+    labels = pool.labels or {}
+    if str(labels.get(FABRIC_AUTO_MERGE_LABEL, "")).strip().lower() != "true":
+        return False
+    if str(labels.get(FABRIC_SUBNET_LABEL, "")).strip() != subnet:
+        return False
+    pool_loc = str(labels.get(FABRIC_LOCATION_LABEL, "")).strip()
+    if pool_loc:
+        return pool_loc == loc_key
+    # If fabric.location was omitted, require an existing member on the exact same (loc_key, subnet).
+    for member in pool.servers or ():
+        if any(m_loc == loc_key and m_sub == subnet for m_loc, m_sub, _ in node_fabric_keys(member)):
+            return True
+    return False
+
+
+def auto_merge_node_into_fabric_pool(db: Session, server: Server) -> ComputePool | None:
+    """Auto-assign an unassigned node to an existing auto-merge ComputePool on the same network fabric.
+
+    Guardrails:
+    - Never moves a node that already belongs to a ComputePool (``server.pool_id is not None``).
+    - Never crosses ownership boundaries (only pools owned by the node's owner).
+    - Matches exact ``(location_key, subnet)`` so identical RFC1918 subnets behind different NAT IPs never collide.
+    """
+    if server.pool_id is not None or server.user_id is None:
+        return None
+    fabrics = node_fabric_keys(server)
+    if not fabrics:
+        return None
+
+    candidate_pools = (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.owner_id == server.user_id)
+        .order_by(ComputePool.id.asc())
+        .all()
+    )
+    if not candidate_pools:
+        return None
+
+    for loc_key, subnet, _score in fabrics:
+        for pool in candidate_pools:
+            if not _pool_matches_fabric(pool, loc_key, subnet):
+                continue
+            server.pool_id = pool.id
+            server.pool = pool
+            labels = pool.labels or {}
+            if server.preferred_subnet is None and str(labels.get(FABRIC_PIN_SUBNET_LABEL, "")).lower() == "true":
+                server.preferred_subnet = subnet
+            emit(
+                db,
+                server_topic(server.id),
+                "server.pool_auto_merged",
+                server_id=server.id,
+                pool_id=pool.id,
+                subnet=subnet,
+                location_key=loc_key,
+            )
+            record_audit(
+                db,
+                actor=("agent", str(server.id)),
+                action="pool.nodes.auto_merged",
+                resource_type="compute_pool",
+                resource_id=pool.id,
+                after={"server_id": server.id, "subnet": subnet, "location_key": loc_key},
+            )
+            return pool
+    return None

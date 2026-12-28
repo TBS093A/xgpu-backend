@@ -458,3 +458,103 @@ def test_create_pool_from_detected_fabric_assigns_nodes_atomically(api):
     fab = next(f for f in nets["fabrics"] if f["subnet"] == "192.168.18.0/24")
     assert fab["pool_names"] == ["home-lan-192-168-18"]
     assert all(m["pool_name"] == "home-lan-192-168-18" for m in fab["members"])
+
+
+def test_merge_and_auto_merge_new_nodes_into_existing_fabric_pool(api):
+    alice = api.user("alice")
+    bob = api.user("bob")
+    n1 = api.server(alice, capabilities=("pytorch-ddp",))
+    n2 = api.server(alice, capabilities=("pytorch-ddp",))
+    n3_auto = api.server(alice, capabilities=("pytorch-ddp",))
+    n4_other_nat = api.server(alice, capabilities=("pytorch-ddp",))
+    n5_bob = api.server(bob, capabilities=("pytorch-ddp",))
+
+    def report_nic(node, ip, *, public_ip):
+        r = api.client.put(
+            "/agent/v1/self",
+            json={
+                "network_interfaces": [
+                    {
+                        "name": "Ethernet",
+                        "ip": ip,
+                        "cidr": f"{ip}/24",
+                        "subnet": "192.168.18.0/24",
+                        "kind": "ethernet",
+                        "speed_mbps": 1000,
+                        "is_private": True,
+                    }
+                ],
+            },
+            headers={**node["agent"], "X-Forwarded-For": public_ip},
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    report_nic(n1, "192.168.18.10", public_ip="31.130.98.38")
+    report_nic(n2, "192.168.18.11", public_ip="31.130.98.38")
+
+    # Create pool initially with n1 only, with fabric auto-merge disabled first -> n2 stays unassigned
+    pool_manual = api.client.post(
+        "/pools",
+        json={
+            "name": "home-fabric-pool",
+            "labels": {
+                "fabric.subnet": "192.168.18.0/24",
+                "fabric.location": "nat:31.130.98.38",
+                "fabric.auto_merge": "false",
+            },
+            "server_ids": [n1["id"]],
+        },
+        headers=alice,
+    ).json()
+
+    nets_before = api.client.get("/servers/networks", headers=alice).json()
+    fab_before = next(f for f in nets_before["fabrics"] if f["subnet"] == "192.168.18.0/24")
+    assert fab_before["pools"] == [{"id": pool_manual["id"], "name": "home-fabric-pool", "member_count": 1}]
+    assert fab_before["unassigned_server_ids"] == [n2["id"]]
+
+    # Manual merge via POST /pools/{id}/nodes merges n2 cleanly (and rejects Bob's node)
+    assert (
+        api.client.post(
+            f"/pools/{pool_manual['id']}/nodes",
+            json={"server_ids": [n5_bob["id"]]},
+            headers=alice,
+        ).status_code
+        == 403
+    )
+    merged = api.client.post(
+        f"/pools/{pool_manual['id']}/nodes",
+        json={"server_ids": [n2["id"]], "preferred_subnet": "192.168.18.0/24"},
+        headers=alice,
+    )
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["server_ids"] == sorted([n1["id"], n2["id"]])
+
+    # Enable fabric.auto_merge=true + fabric.pin_subnet=true on the pool
+    upd = api.client.put(
+        f"/pools/{pool_manual['id']}",
+        json={
+            "labels": {
+                "fabric.subnet": "192.168.18.0/24",
+                "fabric.location": "nat:31.130.98.38",
+                "fabric.auto_merge": "true",
+                "fabric.pin_subnet": "true",
+            }
+        },
+        headers=alice,
+    )
+    assert upd.status_code == 200, upd.text
+
+    # 1. Alice's new node joining the SAME (nat:31.130.98.38, 192.168.18.0/24) auto-merges!
+    r3 = report_nic(n3_auto, "192.168.18.12", public_ip="31.130.98.38")
+    assert r3["pool_id"] == pool_manual["id"]
+    assert r3["pool_name"] == "home-fabric-pool"
+    assert api.client.get(f"/servers/{n3_auto['id']}", headers=alice).json()["preferred_subnet"] == "192.168.18.0/24"
+
+    # 2. Alice's node behind a DIFFERENT NAT IP with same RFC1918 subnet must NOT collide/merge!
+    r4 = report_nic(n4_other_nat, "192.168.18.13", public_ip="203.0.113.99")
+    assert r4["pool_id"] is None
+
+    # 3. Bob's node on the same NAT/subnet must NOT merge into Alice's pool!
+    r5 = report_nic(n5_bob, "192.168.18.14", public_ip="31.130.98.38")
+    assert r5["pool_id"] is None
