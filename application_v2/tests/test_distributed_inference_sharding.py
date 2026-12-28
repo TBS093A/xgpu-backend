@@ -236,6 +236,7 @@ def test_inference_server_plan_and_assignment_for_2node_pipeline_and_tensor():
     assert at1.relay is None
     assert "dist.is_nccl_available()" in wl.distributed_script
     assert "_patch_gloo_device_mesh" in wl.distributed_script
+    assert "_negotiate_tp_dtype" in wl.distributed_script
 
 
 def test_distributed_serve_helpers_match_backend_partition_and_framing():

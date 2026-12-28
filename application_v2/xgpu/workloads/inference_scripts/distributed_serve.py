@@ -848,6 +848,22 @@ def _patch_gloo_device_mesh(backend):
         _dm.new_group = _gloo_new_group
 
 
+def _negotiate_tp_dtype(dist, local_dtype, world_size):
+    """Negotiate one lowest-common-denominator dtype across all TP ranks before loading weights.
+
+    Prevents silent numeric corruption on heterogeneous gangs (e.g. bf16 Ampere + fp16 Maxwell/Turing)
+    where all_reduce would otherwise sum raw bf16 and fp16 bit patterns together.
+    """
+    label = "bf16" if local_dtype == torch.bfloat16 else ("fp16" if local_dtype == torch.float16 else "fp32")
+    gathered = [None] * world_size
+    dist.all_gather_object(gathered, label)
+    if "fp32" in gathered:
+        return torch.float32
+    if "fp16" in gathered:
+        return torch.float16
+    return torch.bfloat16
+
+
 def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
     import torch.distributed as dist
     from transformers import AutoModelForCausalLM
@@ -857,6 +873,9 @@ def _run_tensor_parallel_gang(dist_cfg, dev, dtype):
     _emit_progress(10, f"Initializing torch.distributed ({backend})")
     dist.init_process_group(backend=backend)
     rank, world_size = dist.get_rank(), dist.get_world_size()
+    dtype = _negotiate_tp_dtype(dist, dtype, world_size)
+    if rank == 0:
+        print(f"Tensor-parallel consensus dtype={dtype} world_size={world_size} backend={backend}", flush=True)
 
     _emit_progress(20, "Loading tensor-parallel weights")
     tokenizer = AutoTokenizer.from_pretrained(args["model"], local_files_only=True)
