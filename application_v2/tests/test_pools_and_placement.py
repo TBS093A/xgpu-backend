@@ -382,3 +382,79 @@ def test_credits_and_quota_pending_reasons_reported_by_reconciler(api, monkeypat
     explain = api.client.get(f"/jobs/{job_id}/placement", headers=alice).json()
     assert explain["groups"][0]["live_decision"]["pending_reason"] == "CREDITS"
     assert explain["groups"][0]["live_decision"]["credits_blocked"] is True
+
+
+def test_create_pool_from_detected_fabric_assigns_nodes_atomically(api):
+    alice = api.user("alice")
+    bob = api.user("bob")
+    n1 = api.server(alice, capabilities=("pytorch-ddp", "inference-server"))
+    n2 = api.server(alice, capabilities=("pytorch-ddp", "inference-server"))
+    bobs = api.server(bob, capabilities=("pytorch-ddp",))
+
+    for node, ip in ((n1, "192.168.18.227"), (n2, "192.168.18.228")):
+        r = api.client.put(
+            "/agent/v1/self",
+            json={
+                "site": "home-lab",
+                "network_interfaces": [
+                    {
+                        "name": "Wi-Fi",
+                        "ip": ip,
+                        "cidr": f"{ip}/24",
+                        "subnet": "192.168.18.0/24",
+                        "kind": "wifi",
+                        "speed_mbps": 866,
+                        "is_private": True,
+                    }
+                ],
+            },
+            headers=node["agent"],
+        )
+        assert r.status_code == 200, r.text
+
+    # Unauthorized server_id rolls back cleanly (pool is NOT created)
+    denied = api.client.post(
+        "/pools",
+        json={"name": "home-lan-denied", "server_ids": [n1["id"], bobs["id"]]},
+        headers=alice,
+    )
+    assert denied.status_code == 403
+    assert all(p["name"] != "home-lan-denied" for p in api.client.get("/pools", headers=alice).json())
+
+    # Invalid preferred_subnet is rejected (422)
+    bad_cidr = api.client.post(
+        "/pools",
+        json={"name": "home-lan-bad", "server_ids": [n1["id"]], "preferred_subnet": "not-a-cidr"},
+        headers=alice,
+    )
+    assert bad_cidr.status_code == 422
+
+    # Atomic creation from detected fabric assigns both servers & pins preferred_subnet
+    created = api.client.post(
+        "/pools",
+        json={
+            "name": "home-lan-192-168-18",
+            "description": "Created from 192.168.18.0/24",
+            "workload_kind": "training",
+            "region": "home-lab",
+            "labels": {"fabric.subnet": "192.168.18.0/24", "fabric.kind": "wifi"},
+            "server_ids": [n1["id"], n2["id"], n1["id"]],
+            "preferred_subnet": "192.168.18.0/24",
+        },
+        headers=alice,
+    )
+    assert created.status_code == 201, created.text
+    pool = created.json()
+    assert pool["server_ids"] == sorted([n1["id"], n2["id"]])
+
+    # Servers and /servers/networks reflect the new pool_name and preferred_subnet
+    for node in (n1, n2):
+        srv = api.client.get(f"/servers/{node['id']}", headers=alice).json()
+        assert srv["pool_id"] == pool["id"]
+        assert srv["pool_name"] == "home-lan-192-168-18"
+        assert srv["preferred_subnet"] == "192.168.18.0/24"
+
+    nets = api.client.get("/servers/networks", headers=alice).json()
+    fab = next(f for f in nets["fabrics"] if f["subnet"] == "192.168.18.0/24")
+    assert fab["pool_names"] == ["home-lan-192-168-18"]
+    assert all(m["pool_name"] == "home-lan-192-168-18" for m in fab["members"])

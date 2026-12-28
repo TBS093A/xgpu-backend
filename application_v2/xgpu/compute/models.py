@@ -64,6 +64,10 @@ class ComputePool(Base):
     servers = relationship("Server", back_populates="pool")
     access_rules = relationship("ComputePoolAccess", back_populates="pool", cascade="all, delete-orphan")
 
+    @property
+    def server_ids(self) -> list[int]:
+        return sorted(server.id for server in (self.servers or ()))
+
 
 class ComputePoolAccess(Base):
     """Access grant on a RESTRICTED ComputePool (by specific user_id or UserRole, S03)."""
