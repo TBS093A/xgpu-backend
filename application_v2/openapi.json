@@ -1457,12 +1457,34 @@
       "title": "Name",
       "type": "string"
      },
+     "preferred_subnet": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Optional CIDR subnet pinned as preferred_subnet on assigned nodes",
+      "title": "Preferred Subnet"
+     },
      "region": {
       "default": "default",
       "maxLength": 64,
       "minLength": 1,
       "title": "Region",
       "type": "string"
+     },
+     "server_ids": {
+      "description": "Optional compute node IDs to assign atomically to the new pool",
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 256,
+      "title": "Server Ids",
+      "type": "array"
      },
      "taints": {
       "items": {
@@ -1539,6 +1561,13 @@
      "region": {
       "title": "Region",
       "type": "string"
+     },
+     "server_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Server Ids",
+      "type": "array"
      },
      "taints": {
       "anyOf": [

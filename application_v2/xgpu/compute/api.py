@@ -7,7 +7,7 @@ only in the responses that issue it (creation, rotation) and is stored as a hash
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from xgpu.audit.service import record_audit
 from xgpu.auth.deps import get_current_active_user, require_principal
@@ -235,7 +235,7 @@ def list_server_networks(
     db: Session = Depends(get_db),
 ):
     """Discover shared network fabrics across visible GPU nodes, grouped by subnet + NAT/site locality."""
-    rows = visible(db, principal, SERVERS).order_by(Server.id).all()
+    rows = visible(db, principal, SERVERS).options(joinedload(Server.pool)).order_by(Server.id).all()
     return discover_network_groups(rows)
 
 
@@ -253,7 +253,12 @@ def update_network_preference(
         server.preferred_subnet = subnet
         updated.append(server)
     db.commit()
-    rows = visible(db, Principal.from_user(current_user), SERVERS).order_by(Server.id).all()
+    rows = (
+        visible(db, Principal.from_user(current_user), SERVERS)
+        .options(joinedload(Server.pool))
+        .order_by(Server.id)
+        .all()
+    )
     return discover_network_groups(rows)
 
 

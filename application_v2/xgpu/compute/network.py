@@ -172,6 +172,8 @@ def _node_info(node: Any) -> dict[str, Any]:
         "name": str(getattr(node, "name", f"node-{server_id}")),
         "status": status_str,
         "site": site,
+        "pool_id": getattr(node, "pool_id", None),
+        "pool_name": getattr(node, "pool_name", None),
         "public_ip": str(public_ip) if public_ip else None,
         "preferred_subnet": str(preferred_subnet) if preferred_subnet else None,
         "address": getattr(node, "address", None) or None,
@@ -355,6 +357,8 @@ def _build_fabric_record(
                 "server_name": info["name"],
                 "status": info["status"],
                 "site": info["site"],
+                "pool_id": info["pool_id"],
+                "pool_name": info["pool_name"],
                 "ip": str(nic["ip"]),
                 "cidr": str(nic.get("cidr") or nic["ip"]),
                 "interface": str(nic["name"]),
@@ -368,6 +372,7 @@ def _build_fabric_record(
     min_eff = min(effective_speeds) if effective_speeds else 0
     site_label = sorted(sites)[0] if len(sites) == 1 else (", ".join(sorted(sites)) if sites else "default")
     nat_ip = sorted(nat_ips)[0] if len(nat_ips) == 1 else None
+    pool_names = sorted({m["pool_name"] for m in members if m.get("pool_name")})
     return {
         "id": f"{loc_key}|{subnet}",
         "location_key": loc_key,
@@ -383,6 +388,7 @@ def _build_fabric_record(
         "distributed_ready": online_count >= 2,
         "is_active_for_distributed": False,
         "preference_mode": "auto",
+        "pool_names": pool_names,
         "server_ids": [m["server_id"] for m in members],
         "members": members,
     }

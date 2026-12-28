@@ -30,6 +30,16 @@ class ComputePoolCreateSchema(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     taints: list[TaintSchema] = Field(default_factory=list)
     access_policy: PoolAccessPolicy = PoolAccessPolicy.OPEN
+    server_ids: list[int] = Field(
+        default_factory=list,
+        max_length=256,
+        description="Optional compute node IDs to assign atomically to the new pool",
+    )
+    preferred_subnet: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional CIDR subnet pinned as preferred_subnet on assigned nodes",
+    )
 
 
 class ComputePoolUpdateSchema(BaseModel):
@@ -68,6 +78,7 @@ class ComputePoolResponseSchema(BaseModel):
     labels: dict[str, str] | None = None
     taints: list[dict] | None = None
     access_policy: PoolAccessPolicy
+    server_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

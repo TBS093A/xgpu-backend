@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from xgpu.auth.deps import get_current_active_user
 from xgpu.compute.models import ComputePool, ComputePoolAccess
-from xgpu.compute.pools import can_manage_pool, can_use_pool
+from xgpu.compute.pools import can_manage_pool, can_use_pool, create_compute_pool
 from xgpu.compute.schemas import (
     ComputePoolAccessCreateSchema,
     ComputePoolAccessSchema,
@@ -23,7 +23,12 @@ router = APIRouter(prefix="/pools", tags=["pools"])
 
 
 def _load_pool(db: Session, pool_id: int) -> ComputePool:
-    pool = db.get(ComputePool, pool_id)
+    pool = (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == pool_id)
+        .first()
+    )
     if pool is None:
         raise HTTPException(status_code=404, detail="Compute pool not found")
     return pool
@@ -42,8 +47,9 @@ def create_pool(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    pool = ComputePool(
-        owner_id=current_user.id,
+    pool = create_compute_pool(
+        db,
+        current_user,
         name=data.name,
         description=data.description,
         workload_kind=data.workload_kind,
@@ -51,14 +57,9 @@ def create_pool(
         labels=dict(data.labels),
         taints=[t.model_dump(mode="json") for t in data.taints],
         access_policy=data.access_policy,
+        server_ids=data.server_ids,
+        preferred_subnet=data.preferred_subnet,
     )
-    db.add(pool)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"Compute pool '{data.name}' already exists")
-    db.refresh(pool)
     return ComputePoolResponseSchema.model_validate(pool)
 
 
@@ -67,7 +68,7 @@ def list_pools(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    pools = db.query(ComputePool).order_by(ComputePool.id).all()
+    pools = db.query(ComputePool).options(selectinload(ComputePool.servers)).order_by(ComputePool.id).all()
     return [
         ComputePoolResponseSchema.model_validate(pool)
         for pool in pools
