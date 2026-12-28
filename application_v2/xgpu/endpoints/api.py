@@ -235,23 +235,46 @@ def _latest_task_attempt(task) -> Any:
     return max(pool, key=lambda a: a.id)
 
 
-def _node_loading_status(task, attempt, server_names: dict[int, str]) -> ReplicaNodeStatusSchema:
-    ready = bool(attempt is not None and attempt.ready_at is not None)
+def _node_loading_status(
+    task,
+    attempt,
+    server_names: dict[int, str],
+    *,
+    head_ready: bool = False,
+) -> ReplicaNodeStatusSchema:
+    rank = int(getattr(task, "rank", 0) or 0)
+    raw_status = (
+        (attempt.status.value if hasattr(attempt.status, "value") else str(attempt.status))
+        if attempt is not None
+        else (task.status.value if hasattr(task.status, "value") else str(task.status))
+    )
+    stage_from_log = _extract_stage_from_log(attempt.log_tail) if attempt is not None else None
+    raw_progress = float((attempt.progress if attempt is not None else None) or task.progress or 0.0)
+    # In multi-node gang replicas (PP/TP), only rank 0 runs the relay and sets attempt.ready_at.
+    # Worker ranks (rank > 0) signal readiness via XGPU_STAGE:Ready / XGPU_PROGRESS:100.0 (or once
+    # rank 0 has completed the gang handshake and become READY).
+    worker_ready = (
+        rank > 0
+        and attempt is not None
+        and raw_status == "RUNNING"
+        and (head_ready or raw_progress >= 1.0 or (stage_from_log is not None and stage_from_log.startswith("Ready")))
+    )
+    ready = bool(attempt is not None and (attempt.ready_at is not None or worker_ready))
     if ready:
         status, progress, stage = "READY", 1.0, "Ready"
     elif attempt is None:
-        status = task.status.value if hasattr(task.status, "value") else str(task.status)
+        status = raw_status
         progress, stage = 0.0, "Waiting for GPU slot"
     else:
-        status = attempt.status.value if hasattr(attempt.status, "value") else str(attempt.status)
-        progress = max(0.0, min(0.99, float(attempt.progress or task.progress or 0.0)))
-        stage = _extract_stage_from_log(attempt.log_tail) or (
+        status = raw_status
+        progress = max(0.0, min(0.99, raw_progress))
+        stage = stage_from_log or (
             "Assigned — starting agent" if status == "ASSIGNED" else "Downloading model / preparing runtime"
         )
     server_id = attempt.server_id if attempt is not None else None
     return ReplicaNodeStatusSchema(
         task_id=task.id,
-        rank=int(getattr(task, "rank", 0) or 0),
+        rank=rank,
         server_id=server_id,
         server_name=server_names.get(server_id) if server_id is not None else None,
         status=status,
@@ -281,7 +304,12 @@ def _present_replicas(db: Session, endpoint: InferenceEndpoint) -> tuple[list[Re
     statuses: list[ReplicaStatusSchema] = []
     for job in active_jobs:
         ordered_tasks = sorted(job.tasks, key=lambda t: (int(getattr(t, "rank", 0) or 0), t.id))
-        nodes = [_node_loading_status(t, latest_by_task.get(t.id), server_names) for t in ordered_tasks]
+        head_att = latest_by_task.get(ordered_tasks[0].id) if ordered_tasks else None
+        head_ready = bool(head_att is not None and head_att.ready_at is not None)
+        nodes = [
+            _node_loading_status(t, latest_by_task.get(t.id), server_names, head_ready=head_ready)
+            for t in ordered_tasks
+        ]
         ready = bool(nodes) and all(n.ready for n in nodes)
         progress = 1.0 if ready else (sum(n.progress for n in nodes) / len(nodes) if nodes else 0.0)
         rep_status = (

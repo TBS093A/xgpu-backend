@@ -289,3 +289,18 @@ def test_endpoint_loading_stage_parser_and_node_status():
     assert ready.ready is True
     assert ready.progress == 1.0
     assert ready.stage == "Ready"
+
+    # Worker rank > 0 does not run the relay (ready_at stays None) but reports Ready / 100%
+    worker_task = SimpleNamespace(id=2, rank=1, status=SimpleNamespace(value="RUNNING"), progress=1.0)
+    worker_att = SimpleNamespace(
+        id=11,
+        server_id=5,
+        status=SimpleNamespace(value="RUNNING"),
+        progress=1.0,
+        ready_at=None,
+        log_tail="XGPU_STAGE:Ready\nXGPU_PROGRESS:100.0\n",
+    )
+    worker_status = _node_loading_status(worker_task, worker_att, {5: "windows-desktop-000"}, head_ready=True)
+    assert worker_status.ready is True
+    assert worker_status.status == "READY"
+    assert worker_status.progress == 1.0
