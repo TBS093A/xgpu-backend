@@ -510,10 +510,42 @@ def test_hard_eval_gate_policy_speculative_decoding_and_model_quantize(api):
     assert good_spec.json()["params"]["draft_ai_model_id"] == draft_m["id"]
     assert good_spec.json()["params"]["draft_max"] == 10
 
-    # 3) model-quantize workload is registered, validates, and quantize_gguf helper cleans stem names
+    # 3) model-quantize workload is registered, validates, and reads per-attempt metrics.json
     wq = get_workload("model-quantize")
     assert wq.name == "model-quantize"
     assert quantize_gguf._clean_stem("qwen2.5-1.5b-instruct-q8_0.gguf") == "qwen2.5-1.5b-instruct"
+
+    from types import SimpleNamespace
+
+    from xgpu.jobs.domain import AttemptStatus
+    from xgpu.workloads.model_quantize import _read_quantize_metrics
+
+    class FakeStorage:
+        def __init__(self, files):
+            self._files = files
+
+        def list(self, prefix):
+            return [k for k in self._files if k.startswith(prefix)]
+
+        def read(self, key, max_bytes):
+            return self._files[key][:max_bytes]
+
+    digest = "sha256:" + "9" * 64
+    fake_store = FakeStorage(
+        {
+            "1/ai_models/jobs/j1/attempts/42/metrics.json": (
+                f'{{"input_mb": 644.1, "output_mb": 468.6, "compression_ratio": 1.375, '
+                f'"artifact_digest": "{digest}", "output_file": "model-q4_k_m.gguf"}}'
+            ).encode()
+        }
+    )
+    fake_job = SimpleNamespace(
+        tasks=[SimpleNamespace(is_check=False, attempt_list=[SimpleNamespace(id=42, status=AttemptStatus.SUCCEEDED)])]
+    )
+    q_metrics = _read_quantize_metrics(fake_store, "1/ai_models/jobs/j1/", fake_job)
+    assert q_metrics["artifact_digest"] == digest
+    assert q_metrics["output_file"] == "model-q4_k_m.gguf"
+    assert q_metrics["compression_ratio"] == 1.375
     _ = (AssignmentContext, WorkloadError)
 
 

@@ -216,8 +216,8 @@ def _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, flash
         cmd.extend([
             "-md", draft_gguf,
             "-ngld", ngl,
-            "--draft-max", str(max(1, min(int(args.get("draft_max") or 8), 32))),
-            "--draft-p-min", str(float(args.get("draft_p_min") or 0.75)),
+            "--spec-draft-n-max", str(max(1, min(int(args.get("draft_max") or 8), 32))),
+            "--spec-draft-p-min", str(float(args.get("draft_p_min") or 0.75)),
         ])
     if args.get("task") == "embeddings":
         cmd.append("--embedding")

@@ -47,7 +47,7 @@ from xgpu.workloads.inputs import (
     readable_dataset,
     resume_inputs,
 )
-from xgpu.workloads.outputs import METRICS_FILE, stored_metrics
+from xgpu.workloads.outputs import resolve_job_metrics_key, stored_metrics
 from xgpu.workloads.script_runner import extract_command_args, torchrun_inline_command
 
 ITEMS_DIR = f"{WORK_IN}/items"
@@ -233,7 +233,7 @@ class LoraFinetune(AiModelWorkload):
             "objective": params.objective.value,
             "gpus": params.gpus,
             "merged": params.merge,
-            "metrics": stored_metrics(storage, prefix + METRICS_FILE),
+            "metrics": stored_metrics(storage, resolve_job_metrics_key(storage, prefix, job, rank=0)),
         }
 
 

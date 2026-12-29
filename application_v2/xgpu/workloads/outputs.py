@@ -117,6 +117,17 @@ def resolve_task_output_key(storage, base_prefix: str, task, rel_name: str) -> s
     return base_prefix.rstrip("/") + "/" + rel_name
 
 
+def resolve_job_metrics_key(storage, base_prefix: str, job, *, rank: int = 0) -> str:
+    """Resolve ``metrics.json`` from the winning attempt of the target work task (default rank 0)."""
+    work_tasks = [t for t in getattr(job, "tasks", ()) if not getattr(t, "is_check", False)]
+    target = next((t for t in work_tasks if getattr(t, "rank", None) == rank), None) or (
+        work_tasks[0] if work_tasks else None
+    )
+    if target is None:
+        return base_prefix.rstrip("/") + "/" + METRICS_FILE
+    return resolve_task_output_key(storage, base_prefix, target, METRICS_FILE)
+
+
 def publish_accepted_outputs(storage, job, base_prefix: str) -> dict:
     """Publish an immutable manifest of files produced strictly by each task's SUCCEEDED attempt."""
     from xgpu.jobs.domain import AttemptStatus

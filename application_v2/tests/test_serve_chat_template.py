@@ -223,6 +223,9 @@ def test_inline_python_command_compresses_serve_script_below_windows_32kb_limit(
     assert extract_command_args(cmd) == {"task": "text-generation", "model": "/work/in/model"}
 
     llama_src = LLAMA_SERVE.read_text(encoding="utf-8")
+    assert "--spec-draft-n-max" in llama_src
+    assert "--spec-draft-p-min" in llama_src
+    assert "--draft-max" not in llama_src
     llama_cmd = inline_python_command(llama_src, {"task": "text-generation", "model": "/work/in/model", "runtime": "llama-cpp"})
     assert len(llama_cmd[2]) < 10_000, f"compressed llama_serve.py command too long for Windows: {len(llama_cmd[2])}"
 
