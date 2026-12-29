@@ -198,3 +198,146 @@ def test_python_training_sdk_offline_spool_and_trainer_callback():
         ("checkpoint", 1),
         ("metric", 2),
     ]
+
+
+def test_list_experiments_multi_run_series_and_auto_log_from_job_metrics(api):
+    client = api.client
+    alice = api.user("alice")
+    bob = api.user("bob")
+    proj_id = _create_project(client, alice, "BenchOrg", "BenchProj")
+
+    exp = client.post(
+        "/experiments/v1/experiments",
+        json={"project_id": proj_id, "name": "tp-vs-pp", "tags": ["benchmark"]},
+        headers=alice,
+    ).json()
+    r1 = client.post(
+        f"/experiments/v1/experiments/{exp['id']}/runs",
+        json={"name": "single-gpu", "params": {"sharding": "none"}},
+        headers=alice,
+    ).json()
+    r2 = client.post(
+        f"/experiments/v1/experiments/{exp['id']}/runs",
+        json={"name": "2host-tp", "params": {"sharding": "tensor"}},
+        headers=alice,
+    ).json()
+
+    client.post(
+        f"/experiments/v1/runs/{r1['id']}/metrics",
+        json={
+            "points": [
+                {"name": "tokens_per_second", "step": 1, "value": 34.2},
+                {"name": "tokens_per_second", "step": 2, "value": 36.8},
+                {"name": "latency_ms", "step": 1, "value": 1200.0},
+            ]
+        },
+        headers=alice,
+    )
+    client.post(
+        f"/experiments/v1/runs/{r2['id']}/metrics",
+        json={
+            "points": [
+                {"name": "tokens_per_second", "step": 1, "value": 18.5},
+                {"name": "tokens_per_second", "step": 2, "value": 19.1},
+            ]
+        },
+        headers=alice,
+    )
+
+    # Project-scoped list with run_count
+    listed = client.get("/experiments/v1/experiments", headers=alice)
+    assert listed.status_code == 200
+    items = listed.json()["experiments"]
+    assert len(items) == 1
+    assert items[0]["id"] == exp["id"]
+    assert items[0]["run_count"] == 2
+    assert items[0]["latest_run_at"] is not None
+    # Isolation: bob cannot see alice's experiment
+    assert client.get("/experiments/v1/experiments", headers=bob).json()["experiments"] == []
+
+    # Multi-run overlay series endpoint
+    series = client.get(
+        f"/experiments/v1/experiments/{exp['id']}/series",
+        params={"metric": "tokens_per_second"},
+        headers=alice,
+    )
+    assert series.status_code == 200
+    body = series.json()
+    assert body["metric"] == "tokens_per_second"
+    assert body["available_metrics"] == ["latency_ms", "tokens_per_second"]
+    assert [r["run_name"] for r in body["runs"]] == ["single-gpu", "2host-tp"]
+    assert len(body["runs"][0]["points"]) == 2
+    assert len(body["runs"][1]["points"]) == 2
+
+    # Delete run & verify count drops
+    assert client.delete(f"/experiments/v1/runs/{r2['id']}", headers=alice).status_code == 204
+    assert client.get("/experiments/v1/experiments", headers=alice).json()["experiments"][0]["run_count"] == 1
+
+
+def test_parse_metric_lines_and_benchmark_summary_math():
+    from xgpu.endpoints.benchmark import summarize_benchmark_samples
+    from xgpu.experiments.auto_log import parse_metric_lines
+
+    pts = parse_metric_lines(
+        [
+            "random log line",
+            'Metrics:{"step": 5, "loss": 1.42, "learning_rate": 0.0002, "label": "skip"}',
+            'XGPU_METRIC:{"step": 6, "loss": 1.15, "tokens_per_second": 412.5, "rank": 1}',
+        ]
+    )
+    assert [(p.name, p.step, p.value, p.rank) for p in pts] == [
+        ("loss", 5, 1.42, 0),
+        ("learning_rate", 5, 0.0002, 0),
+        ("loss", 6, 1.15, 1),
+        ("tokens_per_second", 6, 412.5, 1),
+    ]
+
+    summary = summarize_benchmark_samples(
+        [
+            {
+                "status": "DONE",
+                "latency_ms": 1000.0,
+                "queue_wait_ms": 50.0,
+                "ttft_ms": 120.0,
+                "prompt_tokens": 20,
+                "completion_tokens": 40,
+                "tokens_per_second": 40.0,
+                "decode_tokens_per_second": 44.0,
+                "inter_token_latency_ms": 22.7,
+                "peak_vram_mb": 2500,
+            },
+            {
+                "status": "DONE",
+                "latency_ms": 1400.0,
+                "queue_wait_ms": 150.0,
+                "ttft_ms": 180.0,
+                "prompt_tokens": 20,
+                "completion_tokens": 60,
+                "tokens_per_second": 42.86,
+                "decode_tokens_per_second": 48.0,
+                "inter_token_latency_ms": 20.8,
+                "peak_vram_mb": 2800,
+            },
+            {
+                "status": "FAILED",
+                "latency_ms": 500.0,
+                "queue_wait_ms": 10.0,
+                "ttft_ms": None,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "tokens_per_second": None,
+                "decode_tokens_per_second": None,
+                "inter_token_latency_ms": None,
+                "peak_vram_mb": None,
+            },
+        ],
+        duration_seconds=2.0,
+    )
+    assert summary["total_requests"] == 3
+    assert summary["succeeded"] == 2
+    assert summary["failed"] == 1
+    assert summary["cluster_tokens_per_second"] == 50.0
+    assert summary["requests_per_second"] == 1.0
+    assert summary["peak_vram_mb"] == 2800
+    assert summary["total_completion_tokens"] == 100
+    assert summary["avg_tokens_per_second"] == 41.43

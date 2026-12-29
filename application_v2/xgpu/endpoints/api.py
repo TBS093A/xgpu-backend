@@ -31,6 +31,7 @@ from xgpu.compute.models import Server
 from xgpu.config import get_settings
 from xgpu.db import SessionLocal, get_db
 from xgpu.endpoints import service
+from xgpu.endpoints.benchmark import BenchmarkConfig, create_benchmark_run, execute_endpoint_benchmark
 from xgpu.endpoints.lifecycle import summarize_endpoint_requests
 from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, EndpointRevision, InferenceEndpoint, RequestStatus
 from xgpu.endpoints.runtimes import format_embeddings_response
@@ -638,6 +639,91 @@ def invoke(
     elif request.status in REQUEST_OPEN:
         response.status_code = 202
     return RequestSchema.of(request)
+
+
+class EndpointBenchmarkIn(BaseModel):
+    total_requests: int = Field(default=8, ge=1, le=100)
+    concurrency: int = Field(default=2, ge=1, le=16)
+    prompt: str = Field(
+        default="Explain how GPU tensor parallelism splits matrix multiplications across devices in 3 concise bullet points.",
+        min_length=1,
+        max_length=4000,
+    )
+    max_tokens: int = Field(default=96, ge=8, le=2048)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    stream: bool = False
+    timeout_seconds: float = Field(default=180.0, ge=10.0, le=600.0)
+    experiment_id: str | None = None
+    run_name: str | None = Field(default=None, max_length=128)
+    save_to_experiment: bool = True
+    wait: bool = False
+
+
+_active_benchmark_tasks: set[asyncio.Task[Any]] = set()
+
+
+@router.post("/endpoints/{endpoint_id}/benchmark")
+async def benchmark_endpoint(
+    endpoint_id: str,
+    data: EndpointBenchmarkIn,
+    response: Response,
+    actor: Principal = Depends(_invoker),
+    db: Session = Depends(get_db),
+):
+    """Run a bounded-concurrency inference stress test / throughput benchmark and save results to Experiments."""
+    from xgpu.experiments.models import Experiment
+    from xgpu.tenancy.service import require_project_access
+
+    endpoint = load_readable(db, actor, ENDPOINTS, endpoint_id)
+    if data.save_to_experiment:
+        if data.experiment_id:
+            exp = db.get(Experiment, data.experiment_id)
+            if exp is None:
+                raise HTTPException(status_code=404, detail="Experiment not found")
+            require_project_access(db, actor, exp.project_id, write=True)
+        elif endpoint.project_id is not None:
+            require_project_access(db, actor, endpoint.project_id, write=True)
+
+    cfg = BenchmarkConfig(
+        total_requests=data.total_requests,
+        concurrency=data.concurrency,
+        prompt=data.prompt,
+        max_tokens=data.max_tokens,
+        temperature=data.temperature,
+        stream=data.stream,
+        timeout_seconds=data.timeout_seconds,
+        experiment_id=data.experiment_id,
+        run_name=data.run_name,
+        save_to_experiment=data.save_to_experiment,
+    )
+    exp_id, run_id = create_benchmark_run(db, endpoint=endpoint, user_id=actor.user_id, config=cfg)
+    db.commit()
+
+    if data.wait:
+        result = await execute_endpoint_benchmark(endpoint_id=endpoint.id, config=cfg, run_id=run_id)
+        return {
+            "status": "SUCCEEDED" if result["summary"]["succeeded"] > 0 else "FAILED",
+            "endpoint_id": endpoint.id,
+            "endpoint_name": endpoint.name,
+            "experiment_id": exp_id,
+            "run_id": run_id,
+            "summary": result["summary"],
+            "requests": result["requests"],
+        }
+
+    task = asyncio.create_task(execute_endpoint_benchmark(endpoint_id=endpoint.id, config=cfg, run_id=run_id))
+    _active_benchmark_tasks.add(task)
+    task.add_done_callback(_active_benchmark_tasks.discard)
+    response.status_code = 202
+    return {
+        "status": "RUNNING",
+        "endpoint_id": endpoint.id,
+        "endpoint_name": endpoint.name,
+        "experiment_id": exp_id,
+        "run_id": run_id,
+        "total_requests": data.total_requests,
+        "concurrency": data.concurrency,
+    }
 
 
 @router.get(

@@ -2165,6 +2165,92 @@
     "title": "EmbeddingsCreateSchema",
     "type": "object"
    },
+   "EndpointBenchmarkIn": {
+    "properties": {
+     "concurrency": {
+      "default": 2,
+      "maximum": 16.0,
+      "minimum": 1.0,
+      "title": "Concurrency",
+      "type": "integer"
+     },
+     "experiment_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Experiment Id"
+     },
+     "max_tokens": {
+      "default": 96,
+      "maximum": 2048.0,
+      "minimum": 8.0,
+      "title": "Max Tokens",
+      "type": "integer"
+     },
+     "prompt": {
+      "default": "Explain how GPU tensor parallelism splits matrix multiplications across devices in 3 concise bullet points.",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Prompt",
+      "type": "string"
+     },
+     "run_name": {
+      "anyOf": [
+       {
+        "maxLength": 128,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Name"
+     },
+     "save_to_experiment": {
+      "default": true,
+      "title": "Save To Experiment",
+      "type": "boolean"
+     },
+     "stream": {
+      "default": false,
+      "title": "Stream",
+      "type": "boolean"
+     },
+     "temperature": {
+      "default": 0.2,
+      "maximum": 2.0,
+      "minimum": 0.0,
+      "title": "Temperature",
+      "type": "number"
+     },
+     "timeout_seconds": {
+      "default": 180.0,
+      "maximum": 600.0,
+      "minimum": 10.0,
+      "title": "Timeout Seconds",
+      "type": "number"
+     },
+     "total_requests": {
+      "default": 8,
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Total Requests",
+      "type": "integer"
+     },
+     "wait": {
+      "default": false,
+      "title": "Wait",
+      "type": "boolean"
+     }
+    },
+    "title": "EndpointBenchmarkIn",
+    "type": "object"
+   },
    "EndpointCreateSchema": {
     "properties": {
      "idle_seconds": {
@@ -14892,6 +14978,62 @@
     ]
    }
   },
+  "/endpoints/{endpoint_id}/benchmark": {
+   "post": {
+    "description": "Run a bounded-concurrency inference stress test / throughput benchmark and save results to Experiments.",
+    "operationId": "benchmark_endpoint_endpoints__endpoint_id__benchmark_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "endpoint_id",
+      "required": true,
+      "schema": {
+       "title": "Endpoint Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EndpointBenchmarkIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Benchmark Endpoint",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
   "/endpoints/{endpoint_id}/invoke": {
    "post": {
     "operationId": "invoke_endpoints__endpoint_id__invoke_post",
@@ -15286,6 +15428,57 @@
    }
   },
   "/experiments/v1/experiments": {
+   "get": {
+    "description": "List Experiments across accessible projects with run counts and latest activity.",
+    "operationId": "list_experiments_experiments_v1_experiments_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Experiments",
+    "tags": [
+     "experiments"
+    ]
+   },
    "post": {
     "operationId": "create_experiment_experiments_v1_experiments_post",
     "requestBody": {
@@ -15324,6 +15517,46 @@
      }
     ],
     "summary": "Create Experiment",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/experiments/v1/experiments/{experiment_id}": {
+   "delete": {
+    "operationId": "delete_experiment_experiments_v1_experiments__experiment_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "experiment_id",
+      "required": true,
+      "schema": {
+       "title": "Experiment Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Delete Experiment",
     "tags": [
      "experiments"
     ]
@@ -15505,6 +15738,134 @@
      }
     ],
     "summary": "Create Run",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/experiments/v1/experiments/{experiment_id}/series": {
+   "get": {
+    "description": "Fetch metric curves for multiple Runs in an Experiment for side-by-side overlay plotting.",
+    "operationId": "compare_experiment_metric_series_experiments_v1_experiments__experiment_id__series_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "experiment_id",
+      "required": true,
+      "schema": {
+       "title": "Experiment Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "metric",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Metric"
+      }
+     },
+     {
+      "in": "query",
+      "name": "run_ids",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Run Ids"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_points",
+      "required": false,
+      "schema": {
+       "default": 300,
+       "title": "Max Points",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Compare Experiment Metric Series",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/experiments/v1/runs/{run_id}": {
+   "delete": {
+    "operationId": "delete_run_experiments_v1_runs__run_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Delete Run",
     "tags": [
      "experiments"
     ]
