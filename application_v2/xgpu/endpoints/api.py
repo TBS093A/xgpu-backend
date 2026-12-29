@@ -30,10 +30,18 @@ from xgpu.clock import utcnow
 from xgpu.compute.models import Server
 from xgpu.config import get_settings
 from xgpu.db import SessionLocal, get_db
+from xgpu.endpoints import keys as endpoint_keys
 from xgpu.endpoints import service
 from xgpu.endpoints.benchmark import BenchmarkConfig, create_benchmark_run, execute_endpoint_benchmark
 from xgpu.endpoints.lifecycle import summarize_endpoint_requests
-from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, EndpointRevision, InferenceEndpoint, RequestStatus
+from xgpu.endpoints.models import (
+    REQUEST_OPEN,
+    EndpointApiKey,
+    EndpointRequest,
+    EndpointRevision,
+    InferenceEndpoint,
+    RequestStatus,
+)
 from xgpu.endpoints.runtimes import format_embeddings_response
 from xgpu.jobs import service as jobs
 from xgpu.jobs.domain import ATTEMPT_ACTIVE
@@ -125,6 +133,49 @@ class TrafficWeightsSchema(BaseModel):
 
 class RollbackSchema(BaseModel):
     target_revision_id: str
+
+
+class EndpointApiKeyCreateSchema(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    rpm_limit: int | None = Field(default=None, ge=1, le=100_000)
+    ttl_seconds: int | None = Field(default=None, ge=60, le=31_536_000)
+
+
+class EndpointApiKeySchema(BaseModel):
+    id: str
+    endpoint_id: str
+    name: str
+    key_prefix: str
+    scopes: list[str]
+    rpm_limit: int | None = None
+    request_count: int = 0
+    last_used_at: datetime | None = None
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class EndpointApiKeyCreatedSchema(EndpointApiKeySchema):
+    api_key: str  # raw xgpu_ep_... secret, returned once at creation/rotation
+
+
+class OpenAiModelSchema(BaseModel):
+    id: str
+    object: str = "model"
+    created: int
+    owned_by: str = "xgpu"
+    xgpu_endpoint_id: str
+    runtime: str
+    task: str
+    ready: bool
+    replicas: int
+
+
+class OpenAiModelListSchema(BaseModel):
+    object: str = "list"
+    data: list[OpenAiModelSchema]
 
 
 class ReplicaNodeStatusSchema(BaseModel):
@@ -450,7 +501,25 @@ def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
     )
 
 
+def _assert_endpoint_key_scope(actor: Principal, endpoint_id: str) -> None:
+    if actor.endpoint_id is not None and actor.endpoint_id != endpoint_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"API key is strictly scoped to endpoint {actor.endpoint_id!r}, not {endpoint_id!r}",
+        )
+
+
 def _resolve_endpoint_by_model(db: Session, actor: Principal, model: str) -> InferenceEndpoint:
+    if actor.endpoint_id is not None:
+        bound = db.get(InferenceEndpoint, actor.endpoint_id)
+        if bound is None:
+            raise HTTPException(status_code=404, detail="Bound inference endpoint not found")
+        if model in {bound.id, bound.name, "default"}:
+            return bound
+        raise HTTPException(
+            status_code=403,
+            detail=f"API key is strictly scoped to endpoint {bound.name!r} ({bound.id})",
+        )
     by_id = db.get(InferenceEndpoint, model)
     if by_id is not None:
         return load_readable(db, actor, ENDPOINTS, by_id.id)
@@ -492,6 +561,8 @@ def list_endpoints(
     db: Session = Depends(get_db),
 ):
     query = visible(db, actor, ENDPOINTS)
+    if actor.endpoint_id is not None:
+        query = query.filter(InferenceEndpoint.id == actor.endpoint_id)
     return paginate(
         query, params, InferenceEndpoint.created_at.desc(), lambda e: _present(db, e)
     )
@@ -503,6 +574,7 @@ def get_endpoint(
     actor: Principal = Depends(_invoker),
     db: Session = Depends(get_db),
 ):
+    _assert_endpoint_key_scope(actor, endpoint_id)
     return _present(db, load_readable(db, actor, ENDPOINTS, endpoint_id))
 
 
@@ -623,6 +695,7 @@ def invoke(
     actor: Principal = Depends(_invoker),
     db: Session = Depends(get_db),
 ):
+    _assert_endpoint_key_scope(actor, endpoint_id)
     started_at = time.perf_counter()
     endpoint = load_readable(db, actor, ENDPOINTS, endpoint_id)
     request = service.submit_request(
@@ -742,7 +815,139 @@ def get_request(
     return RequestSchema.of(request)
 
 
-# --- OpenAI-compatible /v1/chat/completions (live SSE streaming) & /v1/embeddings (Review #5) ----
+@router.get("/endpoints/{endpoint_id}/keys", response_model=list[EndpointApiKeySchema])
+def list_endpoint_keys(
+    endpoint_id: str,
+    actor: Principal = Depends(_manager),
+    db: Session = Depends(get_db),
+):
+    """List scoped OpenAI-compatible API keys for an inference endpoint."""
+    endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id)
+    rows = (
+        db.query(EndpointApiKey)
+        .filter(EndpointApiKey.endpoint_id == endpoint.id)
+        .order_by(EndpointApiKey.created_at.desc())
+        .all()
+    )
+    return [EndpointApiKeySchema.model_validate(r) for r in rows]
+
+
+@router.post("/endpoints/{endpoint_id}/keys", response_model=EndpointApiKeyCreatedSchema, status_code=201)
+def create_endpoint_key(
+    endpoint_id: str,
+    data: EndpointApiKeyCreateSchema,
+    actor: Principal = Depends(_manager),
+    db: Session = Depends(get_db),
+):
+    """Issue a new scoped ``xgpu_ep_...`` API key bound strictly to this endpoint."""
+    endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id)
+    row, raw_secret = endpoint_keys.issue_endpoint_key(
+        db,
+        endpoint,
+        name=data.name,
+        created_by_user_id=actor.user_id,
+        rpm_limit=data.rpm_limit,
+        ttl_seconds=data.ttl_seconds,
+    )
+    db.commit()
+    db.refresh(row)
+    return EndpointApiKeyCreatedSchema(
+        **EndpointApiKeySchema.model_validate(row).model_dump(),
+        api_key=raw_secret,
+    )
+
+
+@router.post("/endpoints/{endpoint_id}/keys/{key_id}/rotate", response_model=EndpointApiKeyCreatedSchema)
+def rotate_endpoint_key_route(
+    endpoint_id: str,
+    key_id: str,
+    actor: Principal = Depends(_manager),
+    db: Session = Depends(get_db),
+):
+    """Revoke ``key_id`` and issue a replacement secret for the same endpoint."""
+    endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id)
+    existing = db.get(EndpointApiKey, key_id)
+    if existing is None or existing.endpoint_id != endpoint.id:
+        raise HTTPException(status_code=404, detail="Endpoint API key not found")
+    new_row, raw_secret = endpoint_keys.rotate_endpoint_key(
+        db, existing, created_by_user_id=actor.user_id
+    )
+    db.commit()
+    db.refresh(new_row)
+    return EndpointApiKeyCreatedSchema(
+        **EndpointApiKeySchema.model_validate(new_row).model_dump(),
+        api_key=raw_secret,
+    )
+
+
+@router.delete("/endpoints/{endpoint_id}/keys/{key_id}", status_code=204)
+def revoke_endpoint_key_route(
+    endpoint_id: str,
+    key_id: str,
+    actor: Principal = Depends(_manager),
+    db: Session = Depends(get_db),
+):
+    """Revoke an endpoint API key immediately."""
+    endpoint = load_editable(db, actor, ENDPOINTS, endpoint_id)
+    existing = db.get(EndpointApiKey, key_id)
+    if existing is None or existing.endpoint_id != endpoint.id:
+        raise HTTPException(status_code=404, detail="Endpoint API key not found")
+    endpoint_keys.revoke_endpoint_key(db, existing)
+    db.commit()
+    return Response(status_code=204)
+
+
+# --- OpenAI-compatible /v1/models, /v1/chat/completions, /v1/completions & /v1/embeddings -------
+
+
+def _openai_model_card(db: Session, endpoint: InferenceEndpoint) -> OpenAiModelSchema:
+    replica_statuses, _is_loading, _progress = _present_replicas(db, endpoint)
+    ready = any(r.ready for r in replica_statuses)
+    params = endpoint.params or {}
+    return OpenAiModelSchema(
+        id=endpoint.name,
+        created=int(endpoint.created_at.timestamp()) if endpoint.created_at else int(time.time()),
+        xgpu_endpoint_id=endpoint.id,
+        runtime=str(params.get("runtime") or "simple-transformers"),
+        task=str(params.get("task") or "text-generation"),
+        ready=ready,
+        replicas=len(replica_statuses),
+    )
+
+
+@router.get("/v1/models", response_model=OpenAiModelListSchema)
+def openai_list_models(
+    actor: Principal = Depends(_invoker),
+    db: Session = Depends(get_db),
+):
+    """OpenAI-compatible model catalog listing accessible inference endpoints (Cursor / OpenWebUI / LangChain)."""
+    query = visible(db, actor, ENDPOINTS)
+    if actor.endpoint_id is not None:
+        query = query.filter(InferenceEndpoint.id == actor.endpoint_id)
+    endpoints = query.order_by(InferenceEndpoint.created_at.desc()).all()
+    return OpenAiModelListSchema(data=[_openai_model_card(db, ep) for ep in endpoints])
+
+
+@router.get("/v1/models/{model_id:path}", response_model=OpenAiModelSchema)
+def openai_get_model(
+    model_id: str,
+    actor: Principal = Depends(_invoker),
+    db: Session = Depends(get_db),
+):
+    """OpenAI-compatible single-model lookup by endpoint name or id."""
+    endpoint = _resolve_endpoint_by_model(db, actor, model_id)
+    return _openai_model_card(db, endpoint)
+
+
+class TextCompletionCreateSchema(BaseModel):
+    model: str = Field(min_length=1, max_length=200, description="Endpoint id or readable endpoint name")
+    prompt: str | list[str]
+    stream: bool = False
+    max_tokens: int = Field(default=512, ge=1, le=8192)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    stop: str | list[str] | None = None
+    wait_seconds: float = Field(default=300.0, ge=0.0, le=600.0)
+    routing_key: str | None = Field(default=None, max_length=128)
 
 
 class ChatMessageSchema(BaseModel):
@@ -811,6 +1016,7 @@ async def chat_completions(  # noqa: C901, PLR0915
             evt: dict[str, Any] = {
                 "id": request_id,
                 "object": "chat.completion.chunk",
+                "created": int(time.time()),
                 "model": data.model,
                 "revision_id": revision_id,
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
@@ -942,6 +1148,7 @@ async def chat_completions(  # noqa: C901, PLR0915
     payload: dict[str, Any] = {
         "id": done_req.id,
         "object": "chat.completion",
+        "created": int(time.time()),
         "model": data.model,
         "revision_id": revision_id,
         "choices": [
@@ -956,6 +1163,103 @@ async def chat_completions(  # noqa: C901, PLR0915
     if usage is not None:
         payload["usage"] = usage
     return payload
+
+
+async def _await_request_async(db: Session, request_id: str, max_wait: float) -> EndpointRequest:
+    deadline = time.monotonic() + max_wait
+    while True:
+        db.expire_all()
+        done_req = db.get(EndpointRequest, request_id)
+        if done_req.status not in REQUEST_OPEN or time.monotonic() >= deadline:
+            return done_req
+        db.rollback()
+        await asyncio.sleep(POLL_SECONDS)
+
+
+def _format_text_completion_response(
+    done_req: EndpointRequest,
+    *,
+    model: str,
+    revision_id: str | None,
+    elapsed_s: float,
+    stream: bool,
+):
+    _observe_inference_metrics(done_req.output, elapsed_s=elapsed_s)
+    usage, timings = _extract_usage_and_timings(done_req.output, elapsed_s=elapsed_s)
+    text = (done_req.output or {}).get("text", "") if isinstance(done_req.output, dict) else str(done_req.output)
+    created_ts = int(time.time())
+    if stream:
+        chunk: dict[str, Any] = {
+            "id": done_req.id,
+            "object": "text_completion",
+            "created": created_ts,
+            "model": model,
+            "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
+        }
+        if usage is not None:
+            chunk["usage"] = usage
+
+        async def _single_sse():
+            yield f"data: {json.dumps(chunk)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(
+            _single_sse(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    payload: dict[str, Any] = {
+        "id": done_req.id,
+        "object": "text_completion",
+        "created": created_ts,
+        "model": model,
+        "revision_id": revision_id,
+        "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
+        "timings": timings,
+    }
+    if usage is not None:
+        payload["usage"] = usage
+    return payload
+
+
+@router.post("/v1/completions")
+async def text_completions(
+    data: TextCompletionCreateSchema,
+    response: Response,
+    actor: Principal = Depends(_invoker),
+    db: Session = Depends(get_db),
+):
+    """OpenAI-compatible legacy text completions (Continue / FIM / LangChain)."""
+    started_at = time.perf_counter()
+    endpoint = _resolve_endpoint_by_model(db, actor, data.model)
+    prompt_str = data.prompt if isinstance(data.prompt, str) else "\n".join(str(p) for p in data.prompt)
+    req_payload: dict[str, Any] = {
+        "prompt": prompt_str,
+        "max_tokens": data.max_tokens,
+        "max_new_tokens": data.max_tokens,
+        "temperature": data.temperature,
+        "stream": False,
+    }
+    if data.stop is not None:
+        req_payload["stop"] = data.stop
+    ep_req = service.submit_request(db, endpoint, req_payload, utcnow(), routing_key=data.routing_key)
+    db.commit()
+    max_wait = min(data.wait_seconds, get_settings().endpoint_max_wait_seconds)
+    done_req = await _await_request_async(db, ep_req.id, max_wait)
+    if ep_req.revision_id:
+        response.headers["X-XGPU-Revision-Id"] = ep_req.revision_id
+    if done_req.status in REQUEST_OPEN:
+        response.status_code = 202
+        return {"id": done_req.id, "status": done_req.status.value, "revision_id": ep_req.revision_id}
+    if done_req.status == RequestStatus.FAILED:
+        raise HTTPException(status_code=502, detail=done_req.error or "Inference failed")
+    return _format_text_completion_response(
+        done_req,
+        model=data.model,
+        revision_id=ep_req.revision_id,
+        elapsed_s=max(0.0, time.perf_counter() - started_at),
+        stream=data.stream,
+    )
 
 
 @router.post("/v1/embeddings")

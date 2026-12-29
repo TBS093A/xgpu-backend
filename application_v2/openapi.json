@@ -1117,6 +1117,17 @@
       ],
       "title": "Server Site"
      },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
      "started_at": {
       "anyOf": [
        {
@@ -1485,6 +1496,75 @@
      }
     },
     "title": "ClaimSchema",
+    "type": "object"
+   },
+   "CleanupCategorySchema": {
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "sample_keys": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Sample Keys",
+      "type": "array"
+     },
+     "size_bytes": {
+      "title": "Size Bytes",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "category",
+     "label",
+     "count",
+     "size_bytes"
+    ],
+    "title": "CleanupCategorySchema",
+    "type": "object"
+   },
+   "CleanupSampleSchema": {
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "last_modified": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Modified"
+     },
+     "size_bytes": {
+      "title": "Size Bytes",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "key",
+     "size_bytes",
+     "category"
+    ],
+    "title": "CleanupSampleSchema",
     "type": "object"
    },
    "ComputePoolAccessCreateSchema": {
@@ -2307,6 +2387,240 @@
      "input"
     ],
     "title": "EmbeddingsCreateSchema",
+    "type": "object"
+   },
+   "EndpointApiKeyCreateSchema": {
+    "properties": {
+     "name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "rpm_limit": {
+      "anyOf": [
+       {
+        "maximum": 100000.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rpm Limit"
+     },
+     "ttl_seconds": {
+      "anyOf": [
+       {
+        "maximum": 31536000.0,
+        "minimum": 60.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ttl Seconds"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "EndpointApiKeyCreateSchema",
+    "type": "object"
+   },
+   "EndpointApiKeyCreatedSchema": {
+    "properties": {
+     "api_key": {
+      "title": "Api Key",
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "endpoint_id": {
+      "title": "Endpoint Id",
+      "type": "string"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "key_prefix": {
+      "title": "Key Prefix",
+      "type": "string"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "request_count": {
+      "default": 0,
+      "title": "Request Count",
+      "type": "integer"
+     },
+     "revoked_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revoked At"
+     },
+     "rpm_limit": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rpm Limit"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "endpoint_id",
+     "name",
+     "key_prefix",
+     "scopes",
+     "created_at",
+     "api_key"
+    ],
+    "title": "EndpointApiKeyCreatedSchema",
+    "type": "object"
+   },
+   "EndpointApiKeySchema": {
+    "properties": {
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "endpoint_id": {
+      "title": "Endpoint Id",
+      "type": "string"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "key_prefix": {
+      "title": "Key Prefix",
+      "type": "string"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "request_count": {
+      "default": 0,
+      "title": "Request Count",
+      "type": "integer"
+     },
+     "revoked_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revoked At"
+     },
+     "rpm_limit": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rpm Limit"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "endpoint_id",
+     "name",
+     "key_prefix",
+     "scopes",
+     "created_at"
+    ],
+    "title": "EndpointApiKeySchema",
     "type": "object"
    },
    "EndpointBenchmarkIn": {
@@ -4400,6 +4714,17 @@
       ],
       "title": "Secret Refs"
      },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
      "started_at": {
       "anyOf": [
        {
@@ -4671,6 +4996,17 @@
        }
       ],
       "title": "Secret Refs"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
      },
      "started_at": {
       "anyOf": [
@@ -5608,6 +5944,80 @@
     "title": "ObjectiveSchema",
     "type": "object"
    },
+   "OpenAiModelListSchema": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/OpenAiModelSchema"
+      },
+      "title": "Data",
+      "type": "array"
+     },
+     "object": {
+      "default": "list",
+      "title": "Object",
+      "type": "string"
+     }
+    },
+    "required": [
+     "data"
+    ],
+    "title": "OpenAiModelListSchema",
+    "type": "object"
+   },
+   "OpenAiModelSchema": {
+    "properties": {
+     "created": {
+      "title": "Created",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "object": {
+      "default": "model",
+      "title": "Object",
+      "type": "string"
+     },
+     "owned_by": {
+      "default": "xgpu",
+      "title": "Owned By",
+      "type": "string"
+     },
+     "ready": {
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "replicas": {
+      "title": "Replicas",
+      "type": "integer"
+     },
+     "runtime": {
+      "title": "Runtime",
+      "type": "string"
+     },
+     "task": {
+      "title": "Task",
+      "type": "string"
+     },
+     "xgpu_endpoint_id": {
+      "title": "Xgpu Endpoint Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "created",
+     "xgpu_endpoint_id",
+     "runtime",
+     "task",
+     "ready",
+     "replicas"
+    ],
+    "title": "OpenAiModelSchema",
+    "type": "object"
+   },
    "OperationCallbackSchema": {
     "properties": {
      "artifacts": {
@@ -5835,6 +6245,30 @@
       "pattern": "^[a-z0-9][a-z0-9._-]*$",
       "title": "Slug",
       "type": "string"
+     },
+     "storage_hard_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Hard Quota Bytes"
+     },
+     "storage_soft_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Soft Quota Bytes"
      }
     },
     "required": [
@@ -5873,6 +6307,28 @@
      "slug": {
       "title": "Slug",
       "type": "string"
+     },
+     "storage_hard_quota_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Hard Quota Bytes"
+     },
+     "storage_soft_quota_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Soft Quota Bytes"
      }
     },
     "required": [
@@ -7349,6 +7805,30 @@
       "pattern": "^[a-z0-9][a-z0-9._-]*$",
       "title": "Slug",
       "type": "string"
+     },
+     "storage_hard_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Hard Quota Bytes"
+     },
+     "storage_soft_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Soft Quota Bytes"
      }
     },
     "required": [
@@ -7598,6 +8078,28 @@
      "slug": {
       "title": "Slug",
       "type": "string"
+     },
+     "storage_hard_quota_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Hard Quota Bytes"
+     },
+     "storage_soft_quota_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Soft Quota Bytes"
      }
     },
     "required": [
@@ -10117,6 +10619,34 @@
     "title": "StepSpec",
     "type": "object"
    },
+   "StorageAlertSchema": {
+    "properties": {
+     "critical_threshold_percent": {
+      "default": 85.0,
+      "title": "Critical Threshold Percent",
+      "type": "number"
+     },
+     "level": {
+      "default": "ok",
+      "title": "Level",
+      "type": "string"
+     },
+     "reasons": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Reasons",
+      "type": "array"
+     },
+     "warning_threshold_percent": {
+      "default": 75.0,
+      "title": "Warning Threshold Percent",
+      "type": "number"
+     }
+    },
+    "title": "StorageAlertSchema",
+    "type": "object"
+   },
    "StorageCapacitySchema": {
     "properties": {
      "free_bytes": {
@@ -10150,6 +10680,242 @@
     "title": "StorageCapacitySchema",
     "type": "object"
    },
+   "StorageCleanupPreviewSchema": {
+    "properties": {
+     "categories": {
+      "items": {
+       "$ref": "#/components/schemas/CleanupCategorySchema"
+      },
+      "title": "Categories",
+      "type": "array"
+     },
+     "include_failed_jobs": {
+      "title": "Include Failed Jobs",
+      "type": "boolean"
+     },
+     "min_age_hours": {
+      "title": "Min Age Hours",
+      "type": "number"
+     },
+     "samples": {
+      "items": {
+       "$ref": "#/components/schemas/CleanupSampleSchema"
+      },
+      "title": "Samples",
+      "type": "array"
+     },
+     "scope": {
+      "title": "Scope",
+      "type": "string"
+     },
+     "total_bytes": {
+      "title": "Total Bytes",
+      "type": "integer"
+     },
+     "total_count": {
+      "title": "Total Count",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "scope",
+     "min_age_hours",
+     "include_failed_jobs",
+     "total_count",
+     "total_bytes",
+     "categories",
+     "samples"
+    ],
+    "title": "StorageCleanupPreviewSchema",
+    "type": "object"
+   },
+   "StorageCleanupRequestSchema": {
+    "properties": {
+     "categories": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Subset of stale categories to clean",
+      "title": "Categories"
+     },
+     "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "include_failed_jobs": {
+      "default": true,
+      "title": "Include Failed Jobs",
+      "type": "boolean"
+     },
+     "min_age_hours": {
+      "default": 24.0,
+      "maximum": 8760.0,
+      "minimum": 0.0,
+      "title": "Min Age Hours",
+      "type": "number"
+     }
+    },
+    "title": "StorageCleanupRequestSchema",
+    "type": "object"
+   },
+   "StorageCleanupResultSchema": {
+    "properties": {
+     "candidate_bytes": {
+      "title": "Candidate Bytes",
+      "type": "integer"
+     },
+     "candidate_count": {
+      "title": "Candidate Count",
+      "type": "integer"
+     },
+     "categories": {
+      "items": {
+       "$ref": "#/components/schemas/CleanupCategorySchema"
+      },
+      "title": "Categories",
+      "type": "array"
+     },
+     "deleted_count": {
+      "title": "Deleted Count",
+      "type": "integer"
+     },
+     "dry_run": {
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "reclaimed_bytes": {
+      "title": "Reclaimed Bytes",
+      "type": "integer"
+     },
+     "samples": {
+      "items": {
+       "$ref": "#/components/schemas/CleanupSampleSchema"
+      },
+      "title": "Samples",
+      "type": "array"
+     }
+    },
+    "required": [
+     "dry_run",
+     "deleted_count",
+     "reclaimed_bytes",
+     "candidate_count",
+     "candidate_bytes",
+     "categories",
+     "samples"
+    ],
+    "title": "StorageCleanupResultSchema",
+    "type": "object"
+   },
+   "StorageQuotaStatusSchema": {
+    "properties": {
+     "hard_exceeded": {
+      "default": false,
+      "title": "Hard Exceeded",
+      "type": "boolean"
+     },
+     "hard_limit_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hard Limit Bytes"
+     },
+     "hard_percent": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hard Percent"
+     },
+     "scope": {
+      "default": "none",
+      "title": "Scope",
+      "type": "string"
+     },
+     "soft_exceeded": {
+      "default": false,
+      "title": "Soft Exceeded",
+      "type": "boolean"
+     },
+     "soft_limit_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Soft Limit Bytes"
+     },
+     "soft_percent": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Soft Percent"
+     },
+     "used_bytes": {
+      "default": 0,
+      "title": "Used Bytes",
+      "type": "integer"
+     }
+    },
+    "title": "StorageQuotaStatusSchema",
+    "type": "object"
+   },
+   "StorageQuotaUpdateSchema": {
+    "properties": {
+     "storage_hard_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Hard Quota Bytes"
+     },
+     "storage_soft_quota_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Storage Soft Quota Bytes"
+     }
+    },
+    "title": "StorageQuotaUpdateSchema",
+    "type": "object"
+   },
    "StorageSectionStatsSchema": {
     "properties": {
      "count": {
@@ -10175,6 +10941,9 @@
    },
    "StorageStatsResponseSchema": {
     "properties": {
+     "alert": {
+      "$ref": "#/components/schemas/StorageAlertSchema"
+     },
      "bucket_used_bytes": {
       "title": "Bucket Used Bytes",
       "type": "integer"
@@ -10188,6 +10957,19 @@
         "type": "null"
        }
       ]
+     },
+     "quota": {
+      "$ref": "#/components/schemas/StorageQuotaStatusSchema"
+     },
+     "reclaimable_bytes": {
+      "default": 0,
+      "title": "Reclaimable Bytes",
+      "type": "integer"
+     },
+     "reclaimable_count": {
+      "default": 0,
+      "title": "Reclaimable Count",
+      "type": "integer"
      },
      "sections": {
       "additionalProperties": {
@@ -10716,6 +11498,92 @@
      "description"
     ],
     "title": "TaxonomyOptionSchema",
+    "type": "object"
+   },
+   "TextCompletionCreateSchema": {
+    "properties": {
+     "max_tokens": {
+      "default": 512,
+      "maximum": 8192.0,
+      "minimum": 1.0,
+      "title": "Max Tokens",
+      "type": "integer"
+     },
+     "model": {
+      "description": "Endpoint id or readable endpoint name",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Model",
+      "type": "string"
+     },
+     "prompt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "title": "Prompt"
+     },
+     "routing_key": {
+      "anyOf": [
+       {
+        "maxLength": 128,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Routing Key"
+     },
+     "stop": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop"
+     },
+     "stream": {
+      "default": false,
+      "title": "Stream",
+      "type": "boolean"
+     },
+     "temperature": {
+      "default": 0.7,
+      "maximum": 2.0,
+      "minimum": 0.0,
+      "title": "Temperature",
+      "type": "number"
+     },
+     "wait_seconds": {
+      "default": 300.0,
+      "maximum": 600.0,
+      "minimum": 0.0,
+      "title": "Wait Seconds",
+      "type": "number"
+     }
+    },
+    "required": [
+     "model",
+     "prompt"
+    ],
+    "title": "TextCompletionCreateSchema",
     "type": "object"
    },
    "ThreeDModelCreateSchema": {
@@ -15792,6 +16660,221 @@
     ]
    }
   },
+  "/endpoints/{endpoint_id}/keys": {
+   "get": {
+    "description": "List scoped OpenAI-compatible API keys for an inference endpoint.",
+    "operationId": "list_endpoint_keys_endpoints__endpoint_id__keys_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "endpoint_id",
+      "required": true,
+      "schema": {
+       "title": "Endpoint Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/EndpointApiKeySchema"
+         },
+         "title": "Response List Endpoint Keys Endpoints  Endpoint Id  Keys Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Endpoint Keys",
+    "tags": [
+     "endpoints"
+    ]
+   },
+   "post": {
+    "description": "Issue a new scoped ``xgpu_ep_...`` API key bound strictly to this endpoint.",
+    "operationId": "create_endpoint_key_endpoints__endpoint_id__keys_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "endpoint_id",
+      "required": true,
+      "schema": {
+       "title": "Endpoint Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EndpointApiKeyCreateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EndpointApiKeyCreatedSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Create Endpoint Key",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
+  "/endpoints/{endpoint_id}/keys/{key_id}": {
+   "delete": {
+    "description": "Revoke an endpoint API key immediately.",
+    "operationId": "revoke_endpoint_key_route_endpoints__endpoint_id__keys__key_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "endpoint_id",
+      "required": true,
+      "schema": {
+       "title": "Endpoint Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "key_id",
+      "required": true,
+      "schema": {
+       "title": "Key Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Revoke Endpoint Key Route",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
+  "/endpoints/{endpoint_id}/keys/{key_id}/rotate": {
+   "post": {
+    "description": "Revoke ``key_id`` and issue a replacement secret for the same endpoint.",
+    "operationId": "rotate_endpoint_key_route_endpoints__endpoint_id__keys__key_id__rotate_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "endpoint_id",
+      "required": true,
+      "schema": {
+       "title": "Endpoint Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "key_id",
+      "required": true,
+      "schema": {
+       "title": "Key Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EndpointApiKeyCreatedSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Rotate Endpoint Key Route",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
   "/endpoints/{endpoint_id}/requests/{request_id}": {
    "get": {
     "operationId": "get_request_endpoints__endpoint_id__requests__request_id__get",
@@ -19275,6 +20358,64 @@
     ]
    }
   },
+  "/organizations/{org_id}/quota": {
+   "patch": {
+    "description": "Set or clear soft/hard storage quotas for an organization.",
+    "operationId": "update_organization_storage_quota_organizations__org_id__quota_patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "org_id",
+      "required": true,
+      "schema": {
+       "title": "Org Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StorageQuotaUpdateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Update Organization Storage Quota",
+    "tags": [
+     "tenancy"
+    ]
+   }
+  },
   "/pipelines": {
    "get": {
     "operationId": "list_pipelines_pipelines_get",
@@ -21303,6 +22444,64 @@
     ]
    }
   },
+  "/projects/{project_id}/quota": {
+   "patch": {
+    "description": "Set or clear soft/hard storage quotas for a project.",
+    "operationId": "update_project_storage_quota_projects__project_id__quota_patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StorageQuotaUpdateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Update Project Storage Quota",
+    "tags": [
+     "tenancy"
+    ]
+   }
+  },
   "/projects/{project_id}/quotas": {
    "get": {
     "operationId": "get_project_quotas_projects__project_id__quotas_get",
@@ -22964,9 +24163,117 @@
     ]
    }
   },
+  "/storage/cleanup": {
+   "post": {
+    "description": "Delete stale/unreferenced artifacts from object storage (or dry-run simulate).",
+    "operationId": "run_storage_cleanup_storage_cleanup_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StorageCleanupRequestSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StorageCleanupResultSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Run Storage Cleanup",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/storage/cleanup/preview": {
+   "get": {
+    "description": "Dry-run scan of stale/unreferenced storage objects eligible for cleanup (tenant-scoped).",
+    "operationId": "preview_storage_cleanup_storage_cleanup_preview_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "min_age_hours",
+      "required": false,
+      "schema": {
+       "default": 24.0,
+       "maximum": 8760.0,
+       "minimum": 0.0,
+       "title": "Min Age Hours",
+       "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "include_failed_jobs",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Include Failed Jobs",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StorageCleanupPreviewSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Preview Storage Cleanup",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
   "/storage/stats": {
    "get": {
-    "description": "Per-section storage usage (3D models, renders, AI models, datasets) and backing storage disk capacity.",
+    "description": "Per-section storage usage, quotas, >85% disk-pressure alerts, and reclaimable stale artifact summary.",
     "operationId": "get_storage_stats_storage_stats_get",
     "parameters": [
      {
@@ -24645,6 +25952,51 @@
     ]
    }
   },
+  "/v1/completions": {
+   "post": {
+    "description": "OpenAI-compatible legacy text completions (Continue / FIM / LangChain).",
+    "operationId": "text_completions_v1_completions_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TextCompletionCreateSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Text Completions",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
   "/v1/embeddings": {
    "post": {
     "operationId": "create_embeddings_v1_embeddings_post",
@@ -24684,6 +26036,81 @@
      }
     ],
     "summary": "Create Embeddings",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
+  "/v1/models": {
+   "get": {
+    "description": "OpenAI-compatible model catalog listing accessible inference endpoints (Cursor / OpenWebUI / LangChain).",
+    "operationId": "openai_list_models_v1_models_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpenAiModelListSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Openai List Models",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
+  "/v1/models/{model_id}": {
+   "get": {
+    "description": "OpenAI-compatible single-model lookup by endpoint name or id.",
+    "operationId": "openai_get_model_v1_models__model_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "model_id",
+      "required": true,
+      "schema": {
+       "title": "Model Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpenAiModelSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Openai Get Model",
     "tags": [
      "endpoints"
     ]

@@ -113,6 +113,10 @@ def item_chunks(keys: list[str], prefix: str, size: int) -> list[tuple[int, int]
 class BatchInference(AiModelWorkload):
     name = "batch-inference"
     params_model = BatchInferenceParams
+    chains_from = {
+        "lora-finetune": {"ai_model_id": "ai_model_id"},
+        "model-quantize": {"ai_model_id": "ai_model_id"},
+    }
     description = (
         "Apply an AI model of the catalog to every file of a dataset: text embeddings, audio "
         "transcription, OCR, image captions, image/text classification, or batch LLM generation "

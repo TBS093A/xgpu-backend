@@ -83,6 +83,20 @@ class Settings:
         if os.getenv("XGPU_STORAGE_CAPACITY_BYTES")
         else None
     )
+    storage_alert_warning_percent: float = field(default_factory=lambda: _float("XGPU_STORAGE_ALERT_WARNING_PERCENT", 75.0))
+    storage_alert_critical_percent: float = field(
+        default_factory=lambda: _float("XGPU_STORAGE_ALERT_CRITICAL_PERCENT", 85.0)
+    )
+    storage_default_soft_quota_bytes: int | None = field(
+        default_factory=lambda: int(os.getenv("XGPU_STORAGE_SOFT_QUOTA_BYTES"))
+        if os.getenv("XGPU_STORAGE_SOFT_QUOTA_BYTES")
+        else None
+    )
+    storage_default_hard_quota_bytes: int | None = field(
+        default_factory=lambda: int(os.getenv("XGPU_STORAGE_HARD_QUOTA_BYTES"))
+        if os.getenv("XGPU_STORAGE_HARD_QUOTA_BYTES")
+        else None
+    )
     presign_seconds: int = field(default_factory=lambda: _int("XGPU_PRESIGN_SECONDS", 6 * 3600))
 
     database_url: str = field(default_factory=_database_url)

@@ -78,6 +78,7 @@ class AttemptSchema(BaseModel):
     allocated_ram_mb: int = 0
     status: str
     progress: float
+    stage: str | None = None
     error: str | None
     assigned_at: datetime
     started_at: datetime | None
@@ -116,6 +117,7 @@ class JobSchema(BaseModel):
     error: str | None
     result: dict | None
     progress: float
+    stage: str | None = None
     pending_reason: str | None = None
     pending_detail: str | None = None
     last_schedule_attempt_at: datetime | None = None
@@ -252,6 +254,29 @@ def _job_executors(
     return [JobExecutorSchema(**entry) for entry in by_server.values()]
 
 
+def _extract_stage_from_log(log_tail: str | None) -> str | None:
+    if not log_tail:
+        return None
+    for raw in reversed(log_tail.splitlines()):
+        line = raw.strip()
+        if line.startswith("XGPU_STAGE:"):
+            return line[len("XGPU_STAGE:") :].strip()[:120]
+    return None
+
+
+def _job_stage(job: Job) -> str | None:
+    for task in job.tasks:
+        if task.is_check:
+            continue
+        if task.attempt_list:
+            latest = max(task.attempt_list, key=lambda a: a.id)
+            if latest.status in ATTEMPT_ACTIVE:
+                stage = _extract_stage_from_log(latest.log_tail)
+                if stage:
+                    return stage
+    return None
+
+
 def _serialize_attempt(
     attempt: Attempt,
     server_lookup: dict[int, tuple[str, str | None]] | None = None,
@@ -267,6 +292,7 @@ def _serialize_attempt(
         allocated_ram_mb=int(attempt.allocated_ram_mb or 0),
         status=attempt.status.value if hasattr(attempt.status, "value") else str(attempt.status),
         progress=float(attempt.progress or 0.0),
+        stage=_extract_stage_from_log(attempt.log_tail),
         error=attempt.error,
         assigned_at=attempt.assigned_at,
         started_at=attempt.started_at,
@@ -316,6 +342,7 @@ def _job_payload(
         "error": job.error,
         "result": job.result,
         "progress": round(progress, 4),
+        "stage": _job_stage(job),
         "pending_reason": pending_reason,
         "pending_detail": pending_detail,
         "last_schedule_attempt_at": last_attempt,

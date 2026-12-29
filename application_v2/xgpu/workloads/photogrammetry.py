@@ -104,6 +104,10 @@ def splat_script(iterations: int) -> list[str]:
 class Photogrammetry(Workload):
     name = "photogrammetry"
     params_model = PhotogrammetryParams
+    chains_from = {
+        "image-generation": {"dataset_id": "dataset_id"},
+        "blender-synthetic": {"dataset_id": "dataset_id"},
+    }
     description = (
         "3D model from photos: COLMAP point cloud or Poisson mesh, or a Gaussian splat "
         "(nerfstudio). The result becomes a .ply model of the 3D catalog."

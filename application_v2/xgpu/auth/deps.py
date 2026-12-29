@@ -32,9 +32,13 @@ _UNAUTHORIZED = {"WWW-Authenticate": "Bearer"}
 
 
 def resolve_principal(token: str | None, db: Session) -> Principal | None:
-    """Resolve any user session token, PAT, or ServiceAccount token into a Principal."""
+    """Resolve any user session token, PAT, ServiceAccount token, or Endpoint API key into a Principal."""
     if not token:
         return None
+    if token.startswith("xgpu_ep_"):
+        from xgpu.endpoints.keys import verify_endpoint_api_key
+
+        return verify_endpoint_api_key(db, token)
     user = verify_token(token, db)
     if user is not None:
         if not user.is_active or user.is_banned:

@@ -25,6 +25,7 @@ class Principal:
     service_account_id: int | None = None
     token_id: int | None = None
     project_id: int | None = None  # when set, caller is strictly pinned to this single project
+    endpoint_id: str | None = None  # when set, caller is strictly pinned to invoking this single endpoint
 
     @property
     def is_human_session(self) -> bool:

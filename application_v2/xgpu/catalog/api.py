@@ -35,6 +35,9 @@ from xgpu.catalog.schemas import (
     HuggingFacePullResponseSchema,
     HuggingFaceSearchResponseSchema,
     ModelPreviewJobSchema,
+    StorageCleanupPreviewSchema,
+    StorageCleanupRequestSchema,
+    StorageCleanupResultSchema,
     StorageStatsResponseSchema,
     StoredFile,
     TaxonomyOptionSchema,
@@ -47,8 +50,12 @@ from xgpu.catalog.schemas import (
     UploadPolicy,
 )
 from xgpu.catalog.storage_stats import (
+    VALID_CLEANUP_CATEGORIES,
+    cleanup_stale_artifacts,
     compute_storage_stats,
     dataset_size_bytes,
+    enforce_storage_quota,
+    find_stale_artifacts,
     get_object_sizes,
     invalidate_storage_cache,
     model_3d_size_bytes,
@@ -135,10 +142,59 @@ def get_storage_stats(
     db: Session = Depends(get_db),
     storage: Storage = Depends(get_storage),
 ):
-    """Per-section storage usage (3D models, renders, AI models, datasets) and backing storage disk capacity."""
+    """Per-section storage usage, quotas, >85% disk-pressure alerts, and reclaimable stale artifact summary."""
     if project_id is not None:
         require_project_access(db, principal, project_id, write=False)
     return compute_storage_stats(db, principal, storage, project_id=project_id)
+
+
+@router.get("/storage/cleanup/preview", response_model=StorageCleanupPreviewSchema)
+def preview_storage_cleanup(
+    min_age_hours: float = Query(default=24.0, ge=0.0, le=8760.0),
+    include_failed_jobs: bool = Query(default=True),
+    principal: Principal = Depends(require_principal("models:write")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Dry-run scan of stale/unreferenced storage objects eligible for cleanup (tenant-scoped)."""
+    plan = find_stale_artifacts(
+        db,
+        principal,
+        storage,
+        min_age_hours=min_age_hours,
+        include_failed_jobs=include_failed_jobs,
+    )
+    plan.pop("_keys", None)
+    return StorageCleanupPreviewSchema(**plan)
+
+
+@router.post("/storage/cleanup", response_model=StorageCleanupResultSchema)
+def run_storage_cleanup(
+    data: StorageCleanupRequestSchema,
+    principal: Principal = Depends(require_principal("models:write")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Delete stale/unreferenced artifacts from object storage (or dry-run simulate)."""
+    cats: set[str] | None = None
+    if data.categories is not None:
+        unknown = [c for c in data.categories if c not in VALID_CLEANUP_CATEGORIES]
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown cleanup categories: {unknown}. Allowed: {sorted(VALID_CLEANUP_CATEGORIES)}",
+            )
+        cats = set(data.categories)
+    result = cleanup_stale_artifacts(
+        db,
+        principal,
+        storage,
+        min_age_hours=data.min_age_hours,
+        include_failed_jobs=data.include_failed_jobs,
+        categories=cats,
+        dry_run=data.dry_run,
+    )
+    return StorageCleanupResultSchema(**result)
 
 
 # --- 3D models ----------------------------------------------------------------------------------
@@ -239,6 +295,8 @@ def create_model(
 ):
     target_project_id = data.project_id if data.project_id is not None else principal.project_id
     require_project_access(db, principal, target_project_id, write=True)
+    declared_bytes = int(data.size) if str(data.size or "").strip().isdigit() else 0
+    enforce_storage_quota(db, principal, storage, project_id=target_project_id, additional_bytes=declared_bytes)
     payload = data.model_dump(exclude={"project_id"})
     model = _save(
         db,
@@ -467,6 +525,8 @@ def pull_ai_model_from_huggingface(
     hf_client: HuggingFaceClient = Depends(get_hf_client),
 ):
     """Create an AI model and pull a Hugging Face Hub repository directly into object storage."""
+    target_project_id = data.project_id if data.project_id is not None else principal.project_id
+    enforce_storage_quota(db, principal, storage, project_id=target_project_id)
     model, pull = start_huggingface_pull(
         db,
         principal,
@@ -530,6 +590,7 @@ def create_ai_model(
 ):
     target_project_id = data.project_id if data.project_id is not None else principal.project_id
     require_project_access(db, principal, target_project_id, write=True)
+    enforce_storage_quota(db, principal, storage, project_id=target_project_id)
     try:
         arch, task_name = resolve_model_taxonomy(
             name=data.name,
@@ -651,6 +712,7 @@ def create_dataset(
     """An open dataset: upload its files with the returned policy, then seal it."""
     target_project_id = data.project_id if data.project_id is not None else principal.project_id
     require_project_access(db, principal, target_project_id, write=True)
+    enforce_storage_quota(db, principal, storage, project_id=target_project_id)
     payload = data.model_dump(exclude={"project_id"})
     dataset = _save(db, Dataset(user_id=_owner_user_id(principal), project_id=target_project_id, **payload))
     return _dataset(dataset, principal, storage, db)
