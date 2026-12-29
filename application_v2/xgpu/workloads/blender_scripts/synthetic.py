@@ -137,24 +137,21 @@ if SEGMENTATION:
     layer.use_pass_z = True
     layer.use_pass_object_index = True
     if hasattr(scene, "compositing_node_group"):  # Blender 5.0+
-        if scene.compositing_node_group is None:
-            scene.compositing_node_group = bpy.data.node_groups.new("Compositor", "CompositorNodeTree")
-        tree = scene.compositing_node_group
-        layers = next((n for n in tree.nodes if n.type == "R_LAYERS"), None) or tree.nodes.new("CompositorNodeRLayers")
-        if not any(n.type == "GROUP_OUTPUT" for n in tree.nodes):
-            has_img = any(
-                getattr(it, "name", None) == "Image" and getattr(it, "in_out", None) == "OUTPUT"
-                for it in getattr(tree.interface, "items_tree", ())
-            )
-            if not has_img:
-                tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-            tree.links.new(layers.outputs["Image"], tree.nodes.new("NodeGroupOutput").inputs["Image"])
+        tree = scene.compositing_node_group or bpy.data.node_groups.new("Compositor", "CompositorNodeTree")
+        scene.compositing_node_group = tree
+        out_type, out_id = "GROUP_OUTPUT", "NodeGroupOutput"
     else:  # Blender 4.x
         scene.use_nodes = True
         tree = scene.node_tree
-        layers = next((n for n in tree.nodes if n.type == "R_LAYERS"), None) or tree.nodes.new("CompositorNodeRLayers")
-        if not any(n.type == "COMPOSITE" for n in tree.nodes):
-            tree.links.new(layers.outputs["Image"], tree.nodes.new("CompositorNodeComposite").inputs["Image"])
+        out_type, out_id = "COMPOSITE", "CompositorNodeComposite"
+    layers = next((n for n in tree.nodes if n.type == "R_LAYERS"), None) or tree.nodes.new("CompositorNodeRLayers")
+    if not any(n.type == out_type for n in tree.nodes):
+        if out_type == "GROUP_OUTPUT" and not any(
+            getattr(it, "name", None) == "Image" and getattr(it, "in_out", None) == "OUTPUT"
+            for it in getattr(tree.interface, "items_tree", ())
+        ):
+            tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        tree.links.new(layers.outputs["Image"], tree.nodes.new(out_id).inputs["Image"])
     combine = tree.nodes.new("CompositorNodeCombineColor")
     combine.mode = "RGB"
     tree.links.new(layers.outputs["IndexOB"], combine.inputs["Red"])
