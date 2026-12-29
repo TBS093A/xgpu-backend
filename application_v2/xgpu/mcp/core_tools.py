@@ -540,6 +540,12 @@ def _build_ops_tools() -> tuple[CoreMcpTool, ...]:
         ("endpoints.revoke_key", "Revoke a scoped endpoint API key immediately.", ("endpoints:manage",), True,
          {"type": "object", "required": ["endpoint_id", "key_id"], "properties": {"endpoint_id": {"type": "string"}, "key_id": {"type": "string"}}},
          ops.handle_revoke_endpoint_key),
+        ("endpoints.optimize_plan", "Auto-Optimizer & GPU Profiler: compute optimal runtime, quantization, KV-cache, sharding & draft model for an AI model.", ("models:read",), False,
+         {"type": "object", "required": ["ai_model_id"], "properties": {"ai_model_id": {"type": "integer"}, "pool_id": {"type": "integer"}, "target_context_length": {"type": "integer", "default": 4096}, "prefer_throughput": {"type": "boolean", "default": True}}},
+         ops.handle_optimize_endpoint_plan),
+        ("experiments.run_eval_arena", "Run an Eval Arena (LLM-as-a-Judge + deterministic checks) comparing 2..6 endpoints and auto-logging into Experiments.", ("inference:invoke",), True,
+         {"type": "object", "required": ["candidate_endpoint_ids"], "properties": {"name": {"type": "string"}, "candidate_endpoint_ids": {"type": "array", "items": {"type": "string"}}, "prompts": {"type": "array"}, "dataset_id": {"type": "integer"}, "judge_endpoint_id": {"type": "string"}, "rubric": {"type": "string", "default": "general"}, "project_id": {"type": "integer"}}},
+         ops.handle_run_eval_arena),
     ]
     return tuple(
         CoreMcpTool(

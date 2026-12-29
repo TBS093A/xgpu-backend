@@ -17,6 +17,7 @@ from xgpu.authz.policy import ENDPOINTS
 from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.endpoints import service as endpoint_service
+from xgpu.experiments.arena import ARENA_RUBRICS, run_eval_arena
 from xgpu.experiments.gates import evaluate_promotion_gate, normalize_eval_gate_rules
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion, RunMetric
@@ -964,3 +965,54 @@ def get_model_version_lineage(
             else None
         ),
     }
+
+
+# --- Model Evaluation Arena (LLM-as-a-Judge & Deterministic Rubrics) ----------------------------
+
+
+class EvalArenaRunIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    candidate_endpoint_ids: list[str] = Field(min_length=2, max_length=6)
+    prompts: list[Any] | None = None
+    dataset_id: int | None = None
+    judge_endpoint_id: str | None = None
+    rubric: str = Field(default="general", max_length=32)
+    custom_rubric: str | None = Field(default=None, max_length=2000)
+    project_id: int | None = None
+    max_tokens: int = Field(default=256, ge=16, le=4096)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    timeout_seconds: float = Field(default=120.0, ge=5.0, le=300.0)
+    save_to_experiment: bool = True
+
+
+@router.get("/experiments/v1/arena/rubrics")
+def list_arena_rubrics(_principal: Principal = Depends(require_principal())):
+    """List built-in evaluation rubrics for the Eval Arena (LLM-as-a-Judge)."""
+    return {"rubrics": ARENA_RUBRICS}
+
+
+@router.post("/experiments/v1/arena/run")
+def execute_eval_arena(
+    data: EvalArenaRunIn,
+    principal: Principal = Depends(require_principal("inference:invoke")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Run a side-by-side Eval Arena comparing 2..6 endpoints and auto-logging into Experiments."""
+    return run_eval_arena(
+        db,
+        principal,
+        storage,
+        name=data.name,
+        candidate_endpoint_ids=data.candidate_endpoint_ids,
+        prompts=data.prompts,
+        dataset_id=data.dataset_id,
+        judge_endpoint_id=data.judge_endpoint_id,
+        rubric=data.rubric,
+        custom_rubric=data.custom_rubric,
+        project_id=data.project_id,
+        max_tokens=data.max_tokens,
+        temperature=data.temperature,
+        timeout_seconds=data.timeout_seconds,
+        save_to_experiment=data.save_to_experiment,
+    )

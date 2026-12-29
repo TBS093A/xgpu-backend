@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from datetime import datetime
@@ -25,7 +26,8 @@ from sqlalchemy.orm import Session
 from xgpu.auth.deps import get_current_server, principal_user, require_principal
 from xgpu.auth.principal import Principal
 from xgpu.authz.guards import load_editable, load_readable
-from xgpu.authz.policy import ENDPOINTS, visible
+from xgpu.authz.policy import AI_MODELS, ENDPOINTS, visible
+from xgpu.catalog.models import AiModel
 from xgpu.clock import utcnow
 from xgpu.compute.models import Server
 from xgpu.config import get_settings
@@ -42,9 +44,11 @@ from xgpu.endpoints.models import (
     InferenceEndpoint,
     RequestStatus,
 )
+from xgpu.endpoints.optimizer import build_optimization_plan
 from xgpu.endpoints.runtimes import format_embeddings_response
 from xgpu.jobs import service as jobs
-from xgpu.jobs.domain import ATTEMPT_ACTIVE
+from xgpu.jobs.domain import ATTEMPT_ACTIVE, JOB_TERMINAL, JobStatus
+from xgpu.jobs.models import Job
 from xgpu.observability import (
     inference_request_duration_seconds,
     inference_tokens_per_second,
@@ -1298,6 +1302,188 @@ def create_embeddings(
         vectors = []
     prompt_tokens = sum(len(t.split()) for t in texts)
     return format_embeddings_response(model=data.model, vectors=vectors, prompt_tokens=prompt_tokens)
+
+
+class OptimizePlanRequestSchema(BaseModel):
+    ai_model_id: int
+    pool_id: int | None = None
+    target_context_length: int = Field(default=4096, ge=512, le=131072)
+    prefer_throughput: bool = True
+
+
+@router.post("/endpoints/optimize-plan")
+def compute_endpoint_optimize_plan(
+    data: OptimizePlanRequestSchema,
+    actor: Principal = Depends(require_principal("models:read")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Auto-Optimizer & GPU Profiler: recommend runtime, quantization, KV-cache, sharding & draft model."""
+    return build_optimization_plan(
+        db,
+        actor,
+        storage,
+        ai_model_id=data.ai_model_id,
+        pool_id=data.pool_id,
+        target_context_length=data.target_context_length,
+        prefer_throughput=data.prefer_throughput,
+    )
+
+
+class ImageGenerationOpenAiSchema(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    prompt: str = Field(min_length=1, max_length=4000)
+    n: int = Field(default=1, ge=1, le=8)
+    size: str = Field(default="512x512")
+    response_format: str = Field(default="url", description="url | b64_json")
+    steps: int | None = Field(default=None, ge=1, le=100)
+    guidance_scale: float | None = Field(default=None, ge=0.0, le=30.0)
+    seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    wait_seconds: float = Field(default=120.0, ge=0.0, le=300.0)
+
+
+def _parse_image_size(size: str) -> tuple[int, int]:
+    parts = size.lower().split("x")
+    if len(parts) != 2:
+        return 512, 512
+    try:
+        w, h = int(parts[0]), int(parts[1])
+        w = max(64, min(2048, (w // 8) * 8))
+        h = max(64, min(2048, (h // 8) * 8))
+        return w, h
+    except ValueError:
+        return 512, 512
+
+
+def _resolve_diffusion_model(db: Session, actor: Principal, model_ref: str) -> AiModel:
+    models = visible(db, actor, AI_MODELS).all()
+    if model_ref.isdigit():
+        mid = int(model_ref)
+        found = next((m for m in models if m.id == mid), None)
+        if found is not None:
+            return found
+    found = next((m for m in models if m.name == model_ref), None)
+    if found is None:
+        found = next((m for m in models if model_ref.lower() in (m.name or "").lower()), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"Diffusion model {model_ref!r} not found")
+    return found
+
+
+@router.post("/v1/images/generations")
+async def openai_images_generations(
+    data: ImageGenerationOpenAiSchema,
+    response: Response,
+    actor: Principal = Depends(require_principal("jobs:submit")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """OpenAI-compatible POST /v1/images/generations backed by XGPU image-generation GPU jobs."""
+    ai_model = _resolve_diffusion_model(db, actor, data.model)
+    width, height = _parse_image_size(data.size)
+    is_fast = any(tok in (ai_model.name or "").lower() for tok in ("turbo", "lightning", "lcm", "schnell"))
+    steps = data.steps if data.steps is not None else (4 if is_fast else 25)
+    guidance = data.guidance_scale if data.guidance_scale is not None else (0.0 if is_fast else 7.0)
+    user = principal_user(actor)
+    target_pid = resolve_target_project(db, actor, None)
+
+    job = jobs.submit_job(
+        db,
+        storage,
+        user,
+        "image-generation",
+        {
+            "ai_model_id": ai_model.id,
+            "mode": "txt2img",
+            "prompts": [data.prompt],
+            "images": data.n,
+            "images_per_task": data.n,
+            "steps": steps,
+            "guidance_scale": guidance,
+            "width": width,
+            "height": height,
+            "seed": data.seed,
+        },
+        project_id=target_pid,
+    )
+    db.commit()
+
+    deadline = time.monotonic() + data.wait_seconds
+    cur_job = job
+    while time.monotonic() < deadline and cur_job.status not in JOB_TERMINAL:
+        await asyncio.sleep(0.5)
+        db.expire_all()
+        cur_job = db.get(Job, job.id) or cur_job
+
+    if cur_job.status not in JOB_TERMINAL:
+        response.status_code = 202
+        return {"created": int(time.time()), "job_id": cur_job.id, "status": cur_job.status.value, "data": []}
+    if cur_job.status != JobStatus.SUCCEEDED:
+        raise HTTPException(status_code=502, detail=cur_job.error or "Image generation failed")
+
+    prefix = (cur_job.result or {}).get("path") or ""
+    img_keys = sorted(k for k in storage.list(prefix) if k.lower().endswith((".png", ".jpg", ".jpeg", ".webp")))
+    items: list[dict[str, Any]] = []
+    for key in img_keys[: data.n]:
+        if data.response_format == "b64_json":
+            b64 = base64.b64encode(storage.get(key)).decode("ascii")
+            items.append({"b64_json": b64, "revised_prompt": data.prompt})
+        else:
+            items.append({"url": storage.presign_download(key), "revised_prompt": data.prompt})
+    return {"created": int(time.time()), "job_id": cur_job.id, "data": items}
+
+
+@router.post("/v1/audio/transcriptions")
+async def openai_audio_transcriptions(
+    request: Request,
+    response: Response,
+    actor: Principal = Depends(_invoker),
+    db: Session = Depends(get_db),
+):
+    """OpenAI-compatible POST /v1/audio/transcriptions (accepts multipart form file or JSON audio_base64)."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if ctype.startswith("multipart/form-data"):
+        form = await request.form()
+        model_name = str(form.get("model") or "").strip()
+        language = str(form.get("language") or "").strip() or None
+        prompt = str(form.get("prompt") or "").strip() or None
+        upload = form.get("file")
+        if not model_name or upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=422, detail="multipart form requires 'model' and 'file'")
+        raw_audio = await upload.read()
+        if len(raw_audio) > 3 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio file exceeds 3 MiB limit")
+        audio_b64 = base64.b64encode(raw_audio).decode("ascii")
+        wait_seconds = 60.0
+    else:
+        body = await request.json()
+        model_name = str(body.get("model") or "").strip()
+        audio_b64 = str(body.get("audio_base64") or "").strip()
+        language = body.get("language")
+        prompt = body.get("prompt")
+        wait_seconds = float(body.get("wait_seconds") or 60.0)
+        if not model_name or not audio_b64:
+            raise HTTPException(status_code=422, detail="JSON body requires 'model' and 'audio_base64'")
+
+    endpoint = _resolve_endpoint_by_model(db, actor, model_name)
+    req_payload: dict[str, Any] = {"audio_base64": audio_b64}
+    if language:
+        req_payload["language"] = language
+    if prompt:
+        req_payload["prompt"] = prompt
+    ep_req = service.submit_request(db, endpoint, req_payload, utcnow())
+    db.commit()
+    if ep_req.revision_id:
+        response.headers["X-XGPU-Revision-Id"] = ep_req.revision_id
+    done_req = await _await_request_async(db, ep_req.id, min(wait_seconds, get_settings().endpoint_max_wait_seconds))
+    if done_req.status in REQUEST_OPEN:
+        response.status_code = 202
+        return {"id": done_req.id, "status": done_req.status.value}
+    if done_req.status == RequestStatus.FAILED:
+        raise HTTPException(status_code=502, detail=done_req.error or "Transcription failed")
+    out = done_req.output if isinstance(done_req.output, dict) else {"text": str(done_req.output or "")}
+    text = str(out.get("text") or out.get("transcript") or out.get("transcription") or "")
+    return {"text": text, "model": model_name, "revision_id": ep_req.revision_id}
 
 
 # --- agent side: a replica's agent claims requests, streams chunks and sends answers back --------
