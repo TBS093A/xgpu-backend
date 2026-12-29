@@ -25,6 +25,7 @@ from xgpu.catalog.schemas import (
     AiModelCreateSchema,
     AiModelPullResponseSchema,
     AiModelResponseSchema,
+    AiModelTaxonomyResponseSchema,
     AiModelUpdateSchema,
     DatasetCreateSchema,
     DatasetResponseSchema,
@@ -36,6 +37,7 @@ from xgpu.catalog.schemas import (
     ModelPreviewJobSchema,
     StorageStatsResponseSchema,
     StoredFile,
+    TaxonomyOptionSchema,
     ThreeDModelCreateSchema,
     ThreeDModelResponseSchema,
     ThreeDModelUpdateSchema,
@@ -51,6 +53,13 @@ from xgpu.catalog.storage_stats import (
     invalidate_storage_cache,
     model_3d_size_bytes,
     prefix_size_bytes,
+)
+from xgpu.catalog.taxonomy import (
+    ARCHITECTURES_CATALOG,
+    TASKS_CATALOG,
+    normalize_architecture,
+    normalize_task,
+    resolve_model_taxonomy,
 )
 from xgpu.db import get_db
 from xgpu.web.pagination import Page, PageParams, paginate
@@ -381,10 +390,24 @@ def _ai_model(model: AiModel, principal: Principal, storage: Storage, db: Sessio
 def get_ai_models(
     params: PageParams = Depends(),
     project_id: int | None = None,
+    architecture: str | None = Query(default=None, max_length=32),
+    task: str | None = Query(default=None, max_length=64),
     principal: Principal = Depends(require_principal("models:read")),
     db: Session = Depends(get_db),
     storage: Storage = Depends(get_storage),
 ):
+    if project_id is not None:
+        require_project_access(db, principal, project_id, write=False)
+    try:
+        norm_arch = normalize_architecture(architecture)
+        norm_task = normalize_task(task)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    query = visible(db, principal, AI_MODELS, project_id=project_id)
+    if norm_arch:
+        query = query.filter(AiModel.architecture == norm_arch)
+    if norm_task:
+        query = query.filter(AiModel.task == norm_task)
     all_sizes = get_object_sizes(storage)
 
     def _serialize(model: AiModel) -> AiModelResponseSchema:
@@ -392,7 +415,31 @@ def get_ai_models(
         row.size_bytes = prefix_size_bytes(all_sizes, model.storage_prefix)
         return row
 
-    return _list(db, principal, AI_MODELS, params, _serialize, project_id=project_id)
+    return paginate(query, params, AiModel.id, _serialize)
+
+
+@router.get("/ai/models/taxonomy", response_model=AiModelTaxonomyResponseSchema)
+def get_ai_model_taxonomy(
+    project_id: int | None = None,
+    principal: Principal = Depends(require_principal("models:read")),
+    db: Session = Depends(get_db),
+):
+    """Canonical AI model architecture families (LLM, dLLM, LNN, SSM, VLM, Diffusion, ...) & tasks with live counts."""
+    if project_id is not None:
+        require_project_access(db, principal, project_id, write=False)
+    rows = visible(db, principal, AI_MODELS, project_id=project_id).all()
+    arch_counts: dict[str, int] = {}
+    task_counts: dict[str, int] = {}
+    for row in rows:
+        a = row.architecture or "OTHER"
+        t = row.task or "other"
+        arch_counts[a] = arch_counts.get(a, 0) + 1
+        task_counts[t] = task_counts.get(t, 0) + 1
+    return AiModelTaxonomyResponseSchema(
+        total=len(rows),
+        architectures=[TaxonomyOptionSchema(**item, count=arch_counts.get(item["value"], 0)) for item in ARCHITECTURES_CATALOG],
+        tasks=[TaxonomyOptionSchema(**item, count=task_counts.get(item["value"], 0)) for item in TASKS_CATALOG],
+    )
 
 
 @router.get("/ai/models/huggingface/search", response_model=HuggingFaceSearchResponseSchema)
@@ -434,6 +481,9 @@ def pull_ai_model_from_huggingface(
         hf_token=data.hf_token,
         background=data.background,
         hf_client=hf_client,
+        architecture=data.architecture,
+        task=data.task,
+        tags=data.tags,
     )
     return HuggingFacePullResponseSchema(
         model=_ai_model(model, principal, storage, db),
@@ -480,8 +530,26 @@ def create_ai_model(
 ):
     target_project_id = data.project_id if data.project_id is not None else principal.project_id
     require_project_access(db, principal, target_project_id, write=True)
-    payload = data.model_dump(exclude={"project_id"})
-    model = _save(db, AiModel(user_id=_owner_user_id(principal), project_id=target_project_id, **payload))
+    try:
+        arch, task_name = resolve_model_taxonomy(
+            name=data.name,
+            architecture=data.architecture,
+            task=data.task,
+            tags=data.tags,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    payload = data.model_dump(exclude={"project_id", "architecture", "task"})
+    model = _save(
+        db,
+        AiModel(
+            user_id=_owner_user_id(principal),
+            project_id=target_project_id,
+            architecture=arch,
+            task=task_name,
+            **payload,
+        ),
+    )
     return _ai_model(model, principal, storage, db)
 
 
@@ -494,7 +562,15 @@ def update_ai_model(
     storage: Storage = Depends(get_storage),
 ):
     model = load_editable(db, principal, AI_MODELS, model_id)
-    for field, value in data.model_dump(exclude_unset=True, exclude_none=True).items():
+    changes = data.model_dump(exclude_unset=True, exclude_none=True)
+    try:
+        if "architecture" in changes:
+            changes["architecture"] = normalize_architecture(changes["architecture"]) or "OTHER"
+        if "task" in changes:
+            changes["task"] = normalize_task(changes["task"]) or "other"
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    for field, value in changes.items():
         setattr(model, field, value)
     db.commit()
     return _ai_model(model, principal, storage, db)

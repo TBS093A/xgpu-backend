@@ -221,9 +221,25 @@ class LoraFinetune(AiModelWorkload):
         return None
 
     def finalize(self, db, storage, job) -> dict:
+        from xgpu.catalog.taxonomy import resolve_model_taxonomy
+
         params: LoraFinetuneParams = self.parse(job.params)
         prefix = self.output_prefix(job)
-        model = AiModel(user_id=job.user_id, name=params.name or f"lora {job.id[:8]}", path=prefix)
+        src = db.get(AiModel, params.ai_model_id)
+        final_name = params.name or f"lora {job.id[:8]}"
+        arch, task_name = resolve_model_taxonomy(
+            name=final_name,
+            architecture=getattr(src, "architecture", None) if src else None,
+            task=getattr(src, "task", None) if src else None,
+        )
+        model = AiModel(
+            user_id=job.user_id,
+            name=final_name,
+            path=prefix,
+            architecture=arch,
+            task=task_name,
+            tags=["lora", params.objective.value.lower()],
+        )
         db.add(model)
         db.flush()
         return {

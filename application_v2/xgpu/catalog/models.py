@@ -53,6 +53,9 @@ class AiModel(Base):
     name = Column(String, index=True)
     path = Column(String)
     is_public = Column(Boolean, default=False)
+    architecture = Column(String(32), nullable=False, default="OTHER", server_default="OTHER", index=True)
+    task = Column(String(64), nullable=False, default="other", server_default="other", index=True)
+    tags = Column(JSON, nullable=True)
     user = relationship("User", back_populates="ai_models")
 
     @property

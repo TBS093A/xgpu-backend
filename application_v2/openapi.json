@@ -470,6 +470,19 @@
    },
    "AiModelCreateSchema": {
     "properties": {
+     "architecture": {
+      "anyOf": [
+       {
+        "maxLength": 32,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Model family (LLM, DLLM, LNN, SSM, VLM, DIFFUSION, AUDIO, EMBEDDING, OTHER; omit for auto-detect)",
+      "title": "Architecture"
+     },
      "is_public": {
       "default": false,
       "title": "Is Public",
@@ -490,6 +503,34 @@
        }
       ],
       "title": "Project Id"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 24,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "task": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Primary use case (text-generation, text-to-image, image-text-to-text, ...; omit for auto-detect)",
+      "title": "Task"
      }
     },
     "required": [
@@ -582,6 +623,11 @@
    },
    "AiModelResponseSchema": {
     "properties": {
+     "architecture": {
+      "default": "OTHER",
+      "title": "Architecture",
+      "type": "string"
+     },
      "files": {
       "anyOf": [
        {
@@ -634,6 +680,25 @@
       ],
       "title": "Size Bytes"
      },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "task": {
+      "default": "other",
+      "title": "Task",
+      "type": "string"
+     },
      "upload": {
       "anyOf": [
        {
@@ -659,8 +724,49 @@
     "title": "AiModelResponseSchema",
     "type": "object"
    },
+   "AiModelTaxonomyResponseSchema": {
+    "properties": {
+     "architectures": {
+      "items": {
+       "$ref": "#/components/schemas/TaxonomyOptionSchema"
+      },
+      "title": "Architectures",
+      "type": "array"
+     },
+     "tasks": {
+      "items": {
+       "$ref": "#/components/schemas/TaxonomyOptionSchema"
+      },
+      "title": "Tasks",
+      "type": "array"
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "total",
+     "architectures",
+     "tasks"
+    ],
+    "title": "AiModelTaxonomyResponseSchema",
+    "type": "object"
+   },
    "AiModelUpdateSchema": {
     "properties": {
+     "architecture": {
+      "anyOf": [
+       {
+        "maxLength": 32,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Architecture"
+     },
      "is_public": {
       "anyOf": [
        {
@@ -683,6 +789,33 @@
        }
       ],
       "title": "Name"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 24,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "task": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Task"
      }
     },
     "title": "AiModelUpdateSchema",
@@ -3872,6 +4005,18 @@
       "title": "Allow Patterns",
       "type": "array"
      },
+     "architecture": {
+      "anyOf": [
+       {
+        "maxLength": 32,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Architecture"
+     },
      "background": {
       "default": true,
       "description": "When true, stream files in the background and return immediately with a pollable pull ID",
@@ -3941,6 +4086,33 @@
       "minLength": 1,
       "title": "Revision",
       "type": "string"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 24,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "task": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Task"
      }
     },
     "required": [
@@ -10518,6 +10690,34 @@
     "title": "TaskSchema",
     "type": "object"
    },
+   "TaxonomyOptionSchema": {
+    "properties": {
+     "count": {
+      "default": 0,
+      "title": "Count",
+      "type": "integer"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value",
+      "type": "string"
+     }
+    },
+    "required": [
+     "value",
+     "label",
+     "description"
+    ],
+    "title": "TaxonomyOptionSchema",
+    "type": "object"
+   },
    "ThreeDModelCreateSchema": {
     "properties": {
      "extension": {
@@ -13439,6 +13639,40 @@
      },
      {
       "in": "query",
+      "name": "architecture",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 32,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Architecture"
+      }
+     },
+     {
+      "in": "query",
+      "name": "task",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 64,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Task"
+      }
+     },
+     {
+      "in": "query",
       "name": "page",
       "required": false,
       "schema": {
@@ -13727,6 +13961,61 @@
      }
     ],
     "summary": "Get Ai Model Pull",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/ai/models/taxonomy": {
+   "get": {
+    "description": "Canonical AI model architecture families (LLM, dLLM, LNN, SSM, VLM, Diffusion, ...) & tasks with live counts.",
+    "operationId": "get_ai_model_taxonomy_ai_models_taxonomy_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AiModelTaxonomyResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Ai Model Taxonomy",
     "tags": [
      "catalog"
     ]
