@@ -122,6 +122,7 @@ def test_metrics_and_openapi(api):
         "batch-inference",
         "image-generation",
         "lora-finetune",
+        "model-quantize",
         "pytorch-ddp",
         "diloco",
         "container-batch",

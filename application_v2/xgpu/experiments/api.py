@@ -17,6 +17,7 @@ from xgpu.authz.policy import ENDPOINTS
 from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.endpoints import service as endpoint_service
+from xgpu.experiments.gates import evaluate_promotion_gate, normalize_eval_gate_rules
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion, RunMetric
 from xgpu.experiments.reproducibility import ArtifactUnavailableError, RunManifest, build_clone_spec
@@ -64,6 +65,15 @@ class ModelFamilyCreateIn(BaseModel):
     framework: str = Field(default="pytorch", max_length=64)
     license: str | None = Field(default=None, max_length=128)
     model_card: str | None = None
+    require_eval_gate: bool = False
+    eval_gate_rules: dict[str, Any] | None = None
+
+
+class ModelFamilyUpdateIn(BaseModel):
+    license: str | None = Field(default=None, max_length=128)
+    model_card: str | None = None
+    require_eval_gate: bool | None = None
+    eval_gate_rules: dict[str, Any] | None = None
 
 
 class ModelVersionCreateIn(BaseModel):
@@ -79,6 +89,7 @@ class ModelPromoteIn(BaseModel):
     stage: ModelStage
     alias: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=500)
+    override_gate: bool = False
 
 
 class ModelDeployIn(BaseModel):
@@ -500,8 +511,14 @@ def clone_run_reproducible(
 # --- Immutable Model Version Registry & Lineage (D02) -------------------------------------------
 
 
-def _present_version(mv: ModelVersion, runs_by_id: dict[str, ExperimentRun]) -> dict[str, Any]:
+def _present_version(fam: ModelFamily, mv: ModelVersion, runs_by_id: dict[str, ExperimentRun]) -> dict[str, Any]:
     run = runs_by_id.get(mv.source_run_id) if mv.source_run_id else None
+    eval_gate = evaluate_promotion_gate(
+        require_eval_gate=bool(fam.require_eval_gate),
+        rules=fam.eval_gate_rules,
+        source_run_status=run.status if run is not None else None,
+        summary_metrics=run.summary_metrics if run is not None else None,
+    )
     return {
         "id": mv.id,
         "family_id": mv.family_id,
@@ -522,6 +539,7 @@ def _present_version(mv: ModelVersion, runs_by_id: dict[str, ExperimentRun]) -> 
             if run is not None
             else None
         ),
+        "eval_gate": eval_gate,
         "base_version_id": mv.base_version_id,
         "stage": mv.stage.value,
         "aliases": mv.aliases or [],
@@ -539,9 +557,11 @@ def _present_family(fam: ModelFamily, runs_by_id: dict[str, ExperimentRun]) -> d
         "framework": fam.framework,
         "license": fam.license,
         "model_card": fam.model_card,
+        "require_eval_gate": bool(fam.require_eval_gate),
+        "eval_gate_rules": dict(fam.eval_gate_rules or {}),
         "created_at": fam.created_at.isoformat(),
         "version_count": len(ordered_versions),
-        "versions": [_present_version(mv, runs_by_id) for mv in ordered_versions],
+        "versions": [_present_version(fam, mv, runs_by_id) for mv in ordered_versions],
     }
 
 
@@ -582,6 +602,15 @@ def delete_model_family(
     db.commit()
 
 
+def _parse_gate_rules_or_422(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    try:
+        return normalize_eval_gate_rules(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/models/v1/families", status_code=201)
 def create_model_family(
     data: ModelFamilyCreateIn,
@@ -589,6 +618,7 @@ def create_model_family(
     db: Session = Depends(get_db),
 ):
     require_project_access(db, principal, data.project_id, write=True)
+    rules = _parse_gate_rules_or_422(data.eval_gate_rules)
     fam = ModelFamily(
         project_id=data.project_id,
         user_id=principal.user_id,
@@ -596,6 +626,8 @@ def create_model_family(
         framework=data.framework,
         license=data.license,
         model_card=data.model_card,
+        require_eval_gate=bool(data.require_eval_gate),
+        eval_gate_rules=rules or {},
     )
     db.add(fam)
     db.commit()
@@ -607,7 +639,50 @@ def create_model_family(
         "framework": fam.framework,
         "license": fam.license,
         "model_card": fam.model_card,
+        "require_eval_gate": bool(fam.require_eval_gate),
+        "eval_gate_rules": dict(fam.eval_gate_rules or {}),
     }
+
+
+@router.patch("/models/v1/families/{family_id}")
+def update_model_family(
+    family_id: str,
+    data: ModelFamilyUpdateIn,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    """Update a ModelFamily's governance policy (hard evaluation gate rules), license, or Markdown model card."""
+    fam = db.get(ModelFamily, family_id)
+    if fam is None:
+        raise HTTPException(status_code=404, detail="ModelFamily not found")
+    require_project_access(db, principal, fam.project_id, write=True)
+    if data.license is not None:
+        fam.license = data.license.strip() or None
+    if data.model_card is not None:
+        fam.model_card = data.model_card
+    if data.require_eval_gate is not None:
+        fam.require_eval_gate = bool(data.require_eval_gate)
+    if data.eval_gate_rules is not None:
+        fam.eval_gate_rules = _parse_gate_rules_or_422(data.eval_gate_rules) or {}
+    record_audit(
+        db,
+        actor=(principal.kind.value, str(principal.actor_id)),
+        action="model_family.updated",
+        resource_type="model_family",
+        resource_id=fam.id,
+        project_id=fam.project_id,
+        after={
+            "require_eval_gate": bool(fam.require_eval_gate),
+            "eval_gate_rules": dict(fam.eval_gate_rules or {}),
+        },
+    )
+    db.commit()
+    db.refresh(fam)
+    run_ids = sorted({mv.source_run_id for mv in (fam.versions or []) if mv.source_run_id})
+    runs_by_id = (
+        {r.id: r for r in db.query(ExperimentRun).filter(ExperimentRun.id.in_(run_ids)).all()} if run_ids else {}
+    )
+    return _present_family(fam, runs_by_id)
 
 
 @router.post("/models/v1/families/{family_id}/versions", status_code=201)
@@ -662,6 +737,29 @@ def register_model_version(
     }
 
 
+def _enforce_promotion_gate(db: Session, fam: ModelFamily, mv: ModelVersion, data: ModelPromoteIn) -> tuple[dict[str, Any], bool]:
+    src_run = db.get(ExperimentRun, mv.source_run_id) if mv.source_run_id else None
+    gate = evaluate_promotion_gate(
+        require_eval_gate=bool(fam.require_eval_gate),
+        rules=fam.eval_gate_rules,
+        source_run_status=src_run.status if src_run is not None else None,
+        summary_metrics=src_run.summary_metrics if src_run is not None else None,
+    )
+    if data.stage != ModelStage.PRODUCTION or not fam.require_eval_gate or gate["passed"]:
+        return gate, False
+    if not data.override_gate:
+        raise HTTPException(
+            status_code=412,
+            detail=f"Evaluation gate blocked PRODUCTION promotion: {'; '.join(gate['violations'])}",
+        )
+    if len((data.note or "").strip()) < 8:
+        raise HTTPException(
+            status_code=422,
+            detail="Overriding a failed evaluation gate requires an audit note of at least 8 characters",
+        )
+    return gate, True
+
+
 @router.post("/models/v1/versions/{version_id}/promote")
 def promote_model_version(
     version_id: str,
@@ -676,6 +774,7 @@ def promote_model_version(
     assert fam is not None
     require_project_access(db, principal, fam.project_id, write=True)
 
+    gate, overridden = _enforce_promotion_gate(db, fam, mv, data)
     now = utcnow()
     prev_stage = mv.stage.value
     mv.stage = data.stage
@@ -690,17 +789,36 @@ def promote_model_version(
             "to_stage": data.stage.value,
             "alias": data.alias,
             "note": data.note,
+            "eval_gate_passed": gate["passed"],
+            "gate_overridden": overridden,
+            "gate_violations": gate["violations"] if overridden else [],
             "by": f"{principal.kind.value}:{principal.actor_id}",
             "at": now.isoformat(),
         }
     )
     mv.promotion_history = history
+    record_audit(
+        db,
+        actor=(principal.kind.value, str(principal.actor_id)),
+        action="model_version.promoted",
+        resource_type="model_version",
+        resource_id=mv.id,
+        project_id=fam.project_id,
+        after={
+            "from_stage": prev_stage,
+            "to_stage": data.stage.value,
+            "alias": data.alias,
+            "eval_gate_passed": gate["passed"],
+            "gate_overridden": overridden,
+        },
+    )
     db.commit()
     return {
         "id": mv.id,
         "version": mv.version,
         "stage": mv.stage.value,
         "aliases": mv.aliases,
+        "eval_gate": gate,
         "promotion_history": mv.promotion_history,
     }
 

@@ -35,7 +35,7 @@ INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg", "llama-cpp"}
 TOOL_WORKLOAD_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "blender": ("blender-render", "blender-synthetic"),
     "ffmpeg": ("video-encode",),
-    "llama-cpp": ("inference-server",),
+    "llama-cpp": ("inference-server", "model-quantize"),
 }
 
 

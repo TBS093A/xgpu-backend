@@ -7,6 +7,7 @@ import uuid
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Column,
     DateTime,
     Enum,
@@ -98,6 +99,8 @@ class ModelFamily(Base):
     framework = Column(String(64), nullable=False, default="pytorch")
     license = Column(String(128), nullable=True)
     model_card = Column(Text, nullable=True)
+    require_eval_gate = Column(Boolean, nullable=False, default=False, server_default="false")
+    eval_gate_rules = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
     versions = relationship("ModelVersion", back_populates="family", cascade="all, delete-orphan")

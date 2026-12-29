@@ -183,6 +183,8 @@ def _build_benchmark_manifest(params: dict[str, Any]) -> dict[str, Any]:
             "parallel_slots": params.get("parallel_slots"),
             "context_length": params.get("context_length"),
             "kv_cache_quant": params.get("kv_cache_quant"),
+            "draft_ai_model_id": params.get("draft_ai_model_id"),
+            "draft_max": params.get("draft_max"),
         },
         sort_keys=True,
     )
@@ -247,7 +249,7 @@ def create_benchmark_run(
         "stream": config.stream,
         **hardware,
     }
-    for opt_key in ("parallel_slots", "context_length", "kv_cache_quant", "compile_model"):
+    for opt_key in ("parallel_slots", "context_length", "kv_cache_quant", "compile_model", "draft_ai_model_id", "draft_max"):
         if ep_params.get(opt_key) is not None:
             params[opt_key] = ep_params[opt_key]
     run = ExperimentRun(

@@ -5021,6 +5021,18 @@
    },
    "ModelFamilyCreateIn": {
     "properties": {
+     "eval_gate_rules": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Eval Gate Rules"
+     },
      "framework": {
       "default": "pytorch",
       "maxLength": 64,
@@ -5059,6 +5071,11 @@
      "project_id": {
       "title": "Project Id",
       "type": "integer"
+     },
+     "require_eval_gate": {
+      "default": false,
+      "title": "Require Eval Gate",
+      "type": "boolean"
      }
     },
     "required": [
@@ -5066,6 +5083,58 @@
      "name"
     ],
     "title": "ModelFamilyCreateIn",
+    "type": "object"
+   },
+   "ModelFamilyUpdateIn": {
+    "properties": {
+     "eval_gate_rules": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Eval Gate Rules"
+     },
+     "license": {
+      "anyOf": [
+       {
+        "maxLength": 128,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "License"
+     },
+     "model_card": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Card"
+     },
+     "require_eval_gate": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Require Eval Gate"
+     }
+    },
+    "title": "ModelFamilyUpdateIn",
     "type": "object"
    },
    "ModelPromoteIn": {
@@ -5093,6 +5162,11 @@
        }
       ],
       "title": "Note"
+     },
+     "override_gate": {
+      "default": false,
+      "title": "Override Gate",
+      "type": "boolean"
      },
      "stage": {
       "$ref": "#/components/schemas/ModelStage"
@@ -18218,6 +18292,60 @@
      }
     ],
     "summary": "Delete Model Family",
+    "tags": [
+     "experiments"
+    ]
+   },
+   "patch": {
+    "description": "Update a ModelFamily's governance policy (hard evaluation gate rules), license, or Markdown model card.",
+    "operationId": "update_model_family_models_v1_families__family_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family_id",
+      "required": true,
+      "schema": {
+       "title": "Family Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ModelFamilyUpdateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Update Model Family",
     "tags": [
      "experiments"
     ]
