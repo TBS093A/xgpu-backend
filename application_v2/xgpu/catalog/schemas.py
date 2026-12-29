@@ -70,11 +70,17 @@ class AiModelCreateSchema(BaseModel):
     name: str = Field(min_length=1)
     is_public: bool = False
     project_id: int | None = None
+    architecture: str | None = Field(default=None, max_length=32, description="Model family (LLM, DLLM, LNN, SSM, VLM, DIFFUSION, AUDIO, EMBEDDING, OTHER; omit for auto-detect)")
+    task: str | None = Field(default=None, max_length=64, description="Primary use case (text-generation, text-to-image, image-text-to-text, ...; omit for auto-detect)")
+    tags: list[str] | None = Field(default=None, max_length=24)
 
 
 class AiModelUpdateSchema(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     is_public: bool | None = None
+    architecture: str | None = Field(default=None, max_length=32)
+    task: str | None = Field(default=None, max_length=64)
+    tags: list[str] | None = Field(default=None, max_length=24)
 
 
 class AiModelResponseSchema(BaseModel):
@@ -84,11 +90,27 @@ class AiModelResponseSchema(BaseModel):
     name: str
     path: str
     is_public: bool
+    architecture: str = "OTHER"
+    task: str = "other"
+    tags: list[str] | None = None
     size_bytes: int | None = None
     files: list[StoredFile] | None = None
     upload: UploadPolicy | None = None  # only for the owner / project writer
 
     model_config = _ORM
+
+
+class TaxonomyOptionSchema(BaseModel):
+    value: str
+    label: str
+    description: str
+    count: int = 0
+
+
+class AiModelTaxonomyResponseSchema(BaseModel):
+    total: int
+    architectures: list[TaxonomyOptionSchema]
+    tasks: list[TaxonomyOptionSchema]
 
 
 class HuggingFacePullCreateSchema(BaseModel):
@@ -103,6 +125,9 @@ class HuggingFacePullCreateSchema(BaseModel):
     project_id: int | None = None
     allow_patterns: list[str] = Field(default_factory=list, max_length=32)
     ignore_patterns: list[str] = Field(default_factory=list, max_length=32)
+    architecture: str | None = Field(default=None, max_length=32)
+    task: str | None = Field(default=None, max_length=64)
+    tags: list[str] | None = Field(default=None, max_length=24)
     hf_token: str | None = Field(
         default=None,
         max_length=512,

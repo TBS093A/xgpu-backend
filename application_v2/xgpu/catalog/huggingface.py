@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from xgpu.auth.principal import Principal
 from xgpu.authz.policy import AI_MODELS, can_read
 from xgpu.catalog.models import AiModel, AiModelPull
+from xgpu.catalog.taxonomy import resolve_model_taxonomy
 from xgpu.db import SessionLocal
 from xgpu.errors import AccessDeniedError, InvalidInputError, NotFoundError, UnavailableError
 from xgpu.storage.base import Storage
@@ -377,6 +378,9 @@ def start_huggingface_pull(
     hf_token: str | None = None,
     background: bool = True,
     hf_client: HuggingFaceClient | None = None,
+    architecture: str | None = None,
+    task: str | None = None,
+    tags: list[str] | None = None,
 ) -> tuple[AiModel, AiModelPull]:
     """Validate, register an ``AiModel`` + ``AiModelPull``, and stream files from Hugging Face Hub."""
     if principal.user_id is None:
@@ -390,11 +394,26 @@ def start_huggingface_pull(
     entries = client.list_files(cleaned_repo, cleaned_rev, token=hf_token)
     selected = select_repo_files(entries, allow_patterns=allow_patterns, ignore_patterns=ignore_patterns)
 
+    resolved_name = (name or cleaned_repo).strip()
+    try:
+        resolved_arch, resolved_task = resolve_model_taxonomy(
+            name=resolved_name,
+            architecture=architecture,
+            task=task,
+            repo_id=cleaned_repo,
+            tags=tags,
+        )
+    except ValueError as exc:
+        raise InvalidInputError(str(exc)) from exc
+
     model = AiModel(
         user_id=principal.user_id,
         project_id=target_project_id,
-        name=(name or cleaned_repo).strip(),
+        name=resolved_name,
         is_public=bool(is_public),
+        architecture=resolved_arch,
+        task=resolved_task,
+        tags=tags,
     )
     db.add(model)
     db.flush()

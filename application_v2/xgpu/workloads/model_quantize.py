@@ -205,15 +205,26 @@ class ModelQuantize(AiModelWorkload):
         return None
 
     def finalize(self, db, storage, job) -> dict:
+        from xgpu.catalog.taxonomy import resolve_model_taxonomy
+
         params: ModelQuantizeParams = self.parse(job.params)
         prefix = self.output_prefix(job)
         src = db.get(AiModel, params.ai_model_id)
         default_name = f"{src.name} ({params.quant_type.value})" if src else f"gguf-{params.quant_type.value}-{job.id[:8]}"
+        final_name = (params.name or default_name)[:200]
+        arch, task_name = resolve_model_taxonomy(
+            name=final_name,
+            architecture=getattr(src, "architecture", None) if src else None,
+            task=getattr(src, "task", None) if src else None,
+        )
         model = AiModel(
             user_id=job.user_id,
             project_id=job.project_id,
-            name=(params.name or default_name)[:200],
+            name=final_name,
             path=prefix,
+            architecture=arch,
+            task=task_name,
+            tags=["gguf", params.quant_type.value.lower()],
         )
         db.add(model)
         db.flush()
