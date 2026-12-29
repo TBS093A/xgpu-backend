@@ -15,10 +15,12 @@ def test_agent_upgrade_and_colmap_provisioning(client, api, monkeypatch):
     alice = api.user("alice_upg")
     srv = api.server(alice, name="win-gpu-01", capabilities=("inference-server",))
 
-    # Semver comparison
+    # Semver and git-SHA comparison
     assert is_newer_agent_version("0.18.0", "v0.19.0") is True
     assert is_newer_agent_version("0.19.0", "v0.19.0") is False
     assert is_newer_agent_version("0.20.0", "v0.19.0") is False
+    assert is_newer_agent_version("e0e659e490a9ff45ac6b74a2f64ef0a403f21a54", "v0.19.0", latest_sha="aaaa1111") is True
+    assert is_newer_agent_version("e0e659e490a9ff45ac6b74a2f64ef0a403f21a54", "v0.19.0", latest_sha="e0e659e490a9ff45ac6b74a2f64ef0a403f21a54") is False
 
     # Queue agent_upgrade provision
     upg = client.post(
@@ -104,15 +106,16 @@ def test_extended_core_mcp_tools_and_auto_retention(client, api, storage):
     ):
         assert expected in names, f"Missing MCP tool {expected}"
 
-    # Call storage.get_stats via MCP JSON-RPC
-    rpc = client.post(
-        "/mcp",
-        headers=alice,
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "storage.get_stats", "arguments": {}}},
-    )
-    assert rpc.status_code == 200, rpc.text
-    body = rpc.json()
-    assert "result" in body and not body["result"].get("isError")
+    # Call storage.get_stats and compute.list_pools via MCP JSON-RPC
+    for tool_name in ("storage.get_stats", "compute.list_pools"):
+        rpc = client.post(
+            "/mcp",
+            headers=alice,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool_name, "arguments": {}}},
+        )
+        assert rpc.status_code == 200, rpc.text
+        body = rpc.json()
+        assert "result" in body and not body["result"].get("isError"), body
 
     # Auto-retention pass cleans stale keys when disk >= trigger threshold
     storage._capacity_bytes = 1000

@@ -19,8 +19,9 @@ from xgpu.jobs.models import Attempt, Job, Task
 
 _RELEASE_CACHE_TTL = 600.0
 _release_lock = threading.Lock()
-_release_cache: tuple[float, str | None] | None = None
+_release_cache: tuple[float, str | None, str | None] | None = None
 _SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
 
 
 def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
@@ -32,47 +33,72 @@ def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
 
-def is_newer_agent_version(current: str | None, latest: str | None) -> bool:
+def is_newer_agent_version(current: str | None, latest: str | None, latest_sha: str | None = None) -> bool:
     if not latest:
         return False
-    cur_t = parse_semver(current)
+    cur = (current or "").strip()
+    if not cur:
+        return True
+    cur_t = parse_semver(cur)
     lat_t = parse_semver(latest)
     if cur_t is not None and lat_t is not None:
         return lat_t > cur_t
+    if _SHA_RE.match(cur):
+        if latest_sha:
+            return not latest_sha.lower().startswith(cur.lower()) and not cur.lower().startswith(latest_sha.lower())
+        return lat_t is not None
     return False
 
 
-def get_latest_agent_version() -> str | None:
-    """Return latest published xgpu-agent release tag (env override or cached GitHub Releases check)."""
+def _github_get_json(url: str, token: str | None) -> dict:
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "xgpu-backend"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=4) as resp:
+        return json.loads(resp.read())
+
+
+def get_latest_agent_release() -> tuple[str | None, str | None]:
+    """Return ``(tag, commit_sha)`` for the latest published xgpu-agent GitHub Release (10-min cache)."""
     global _release_cache
     settings = get_settings()
     if settings.latest_agent_version:
-        return settings.latest_agent_version.strip()
+        return settings.latest_agent_version.strip(), None
     if settings.storage_backend == "fake":
-        return None
+        return None, None
     now = time.monotonic()
     with _release_lock:
         if _release_cache is not None and now - _release_cache[0] < _RELEASE_CACHE_TTL:
-            return _release_cache[1]
+            return _release_cache[1], _release_cache[2]
     tag: str | None = None
+    commit_sha: str | None = None
     try:
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "xgpu-backend"}
-        if settings.github_token:
-            headers["Authorization"] = f"Bearer {settings.github_token}"
-        req = urllib.request.Request(
-            "https://api.github.com/repos/TBS093A/xgpu-agent/releases/latest",
-            headers=headers,
-        )
-        with urllib.request.urlopen(req, timeout=4) as resp:
-            data = json.loads(resp.read())
-            raw_tag = str(data.get("tag_name") or "").strip()
-            if raw_tag:
-                tag = raw_tag
+        data = _github_get_json("https://api.github.com/repos/TBS093A/xgpu-agent/releases/latest", settings.github_token)
+        raw_tag = str(data.get("tag_name") or "").strip()
+        if raw_tag:
+            tag = raw_tag
+            try:
+                commit_data = _github_get_json(
+                    f"https://api.github.com/repos/TBS093A/xgpu-agent/commits/{raw_tag}",
+                    settings.github_token,
+                )
+                sha = str(commit_data.get("sha") or "").strip()
+                if sha:
+                    commit_sha = sha
+            except Exception:
+                commit_sha = None
     except Exception:
         tag = None
+        commit_sha = None
     with _release_lock:
-        _release_cache = (now, tag)
-    return tag
+        _release_cache = (now, tag, commit_sha)
+    return tag, commit_sha
+
+
+def get_latest_agent_version() -> str | None:
+    """Return latest published xgpu-agent release tag."""
+    return get_latest_agent_release()[0]
 
 
 def active_workloads(db: Session, server_ids: Iterable[int]) -> dict[int, list[ActiveWorkloadSchema]]:
@@ -108,13 +134,13 @@ def active_workloads(db: Session, server_ids: Iterable[int]) -> dict[int, list[A
 
 def present_servers(db: Session, servers: list[Server]) -> list[ServerResponseSchema]:
     workloads = active_workloads(db, (server.id for server in servers))
-    latest = get_latest_agent_version()
+    latest, latest_sha = get_latest_agent_release()
     return [
         ServerResponseSchema.model_validate(server).model_copy(
             update={
                 "active_workloads": workloads[server.id],
                 "latest_agent_version": latest,
-                "update_available": is_newer_agent_version(server.agent_version, latest),
+                "update_available": is_newer_agent_version(server.agent_version, latest, latest_sha=latest_sha),
             }
         )
         for server in servers
