@@ -171,7 +171,7 @@ def main():
         out_path = os.path.join(out_dir, out_name)
 
         _run_cmd(
-            [quant_bin, gguf_in, out_path, quant_type],
+            [quant_bin, "--allow-requantize", gguf_in, out_path, quant_type],
             env,
             55.0,
             92.0,
