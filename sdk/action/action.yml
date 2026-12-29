@@ -1,0 +1,98 @@
+name: "XGPU Run (Jobs, Eval Arena, Auto-Optimizer & MCP)"
+description: "Run GPU workloads, LLM Eval Arena benchmarks, Auto-Optimizer checks, or MCP tools on an XGPU cluster and publish a Markdown summary."
+branding:
+  icon: "cpu"
+  color: "purple"
+
+inputs:
+  xgpu_url:
+    description: "XGPU API base URL (e.g. https://xgpu.00x097.com/api)"
+    required: true
+  xgpu_token:
+    description: "XGPU Personal Access Token (pass via GitHub Secrets)"
+    required: true
+  mode:
+    description: "Action mode: submit | eval-arena | optimize-plan | mcp"
+    required: false
+    default: "submit"
+  workload_type:
+    description: "Workload type for mode=submit (e.g. blender-render, image-generation, lora-finetune)"
+    required: false
+    default: ""
+  params_json:
+    description: "JSON object of workload parameters for mode=submit"
+    required: false
+    default: "{}"
+  watch:
+    description: "Wait for job completion in mode=submit (true/false)"
+    required: false
+    default: "true"
+  endpoints:
+    description: "Comma-separated endpoint IDs for mode=eval-arena"
+    required: false
+    default: ""
+  prompts_json:
+    description: "JSON list of prompts for mode=eval-arena"
+    required: false
+    default: "[]"
+  dataset_id:
+    description: "Optional sealed dataset ID for mode=eval-arena"
+    required: false
+    default: ""
+  judge_endpoint_id:
+    description: "Optional judge endpoint ID for mode=eval-arena"
+    required: false
+    default: ""
+  rubric:
+    description: "Rubric ID for mode=eval-arena (general, coding, reasoning, rag_grounded, safety)"
+    required: false
+    default: "general"
+  arena_name:
+    description: "Experiment name for mode=eval-arena"
+    required: false
+    default: "CI Eval Arena"
+  ai_model_id:
+    description: "AI Model ID for mode=optimize-plan"
+    required: false
+    default: ""
+  mcp_tool:
+    description: "MCP tool name for mode=mcp"
+    required: false
+    default: ""
+  mcp_args_json:
+    description: "JSON object of arguments for mode=mcp"
+    required: false
+    default: "{}"
+
+outputs:
+  result_json:
+    description: "Raw JSON response from XGPU"
+    value: ${{ steps.run.outputs.result_json }}
+  summary_markdown:
+    description: "Formatted Markdown summary"
+    value: ${{ steps.run.outputs.summary_markdown }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Execute XGPU workflow step
+      id: run
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/..
+        XGPU_URL: ${{ inputs.xgpu_url }}
+        XGPU_TOKEN: ${{ inputs.xgpu_token }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_WORKLOAD_TYPE: ${{ inputs.workload_type }}
+        INPUT_PARAMS_JSON: ${{ inputs.params_json }}
+        INPUT_WATCH: ${{ inputs.watch }}
+        INPUT_ENDPOINTS: ${{ inputs.endpoints }}
+        INPUT_PROMPTS_JSON: ${{ inputs.prompts_json }}
+        INPUT_DATASET_ID: ${{ inputs.dataset_id }}
+        INPUT_JUDGE_ENDPOINT_ID: ${{ inputs.judge_endpoint_id }}
+        INPUT_RUBRIC: ${{ inputs.rubric }}
+        INPUT_ARENA_NAME: ${{ inputs.arena_name }}
+        INPUT_AI_MODEL_ID: ${{ inputs.ai_model_id }}
+        INPUT_MCP_TOOL: ${{ inputs.mcp_tool }}
+        INPUT_MCP_ARGS_JSON: ${{ inputs.mcp_args_json }}
+      run: python3 "${{ github.action_path }}/entrypoint.py"
