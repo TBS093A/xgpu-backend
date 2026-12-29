@@ -113,6 +113,7 @@ def test_3d_model_preview_glb_endpoint_and_blender52_synthetic_socket(client, ap
     cmd = BlenderRender().build_command(params, 1, 1)
     assert "--python-exit-code" in cmd
     assert "export_scene.gltf" in cmd[-1]
+    assert "XGPU_WORK_ROOT" in cmd[-1]
     assert BlenderRender().requirements(params).gpu is False
 
     # Once preview.glb exists in storage, detail returns preview_url
