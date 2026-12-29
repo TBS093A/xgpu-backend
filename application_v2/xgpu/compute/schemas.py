@@ -260,6 +260,13 @@ class CapabilityCatalogItemSchema(BaseModel):
     internal: bool = False
 
 
+class ServerAvailabilityResponseSchema(BaseModel):
+    """Counts of ONLINE, schedulable workers accessible to the caller, overall and per workload capability."""
+
+    online_workers: int
+    capabilities: dict[str, int]
+
+
 class NodeLifecycleReasonSchema(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 

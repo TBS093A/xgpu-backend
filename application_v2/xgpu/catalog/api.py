@@ -33,6 +33,8 @@ from xgpu.catalog.schemas import (
     HuggingFacePullCreateSchema,
     HuggingFacePullResponseSchema,
     HuggingFaceSearchResponseSchema,
+    ModelPreviewJobSchema,
+    StorageStatsResponseSchema,
     StoredFile,
     ThreeDModelCreateSchema,
     ThreeDModelResponseSchema,
@@ -41,6 +43,14 @@ from xgpu.catalog.schemas import (
     ThreeDRenderResponseSchema,
     ThreeDRenderUpdateSchema,
     UploadPolicy,
+)
+from xgpu.catalog.storage_stats import (
+    compute_storage_stats,
+    dataset_size_bytes,
+    get_object_sizes,
+    invalidate_storage_cache,
+    model_3d_size_bytes,
+    prefix_size_bytes,
 )
 from xgpu.db import get_db
 from xgpu.web.pagination import Page, PageParams, paginate
@@ -76,7 +86,7 @@ def _list(
         visible(db, principal, resource, project_id=project_id),
         params,
         resource.model.id,
-        schema.model_validate,
+        getattr(schema, "model_validate", schema),
     )
 
 
@@ -103,14 +113,44 @@ def _remove(db: Session, storage: Storage, obj) -> None:
     db.delete(obj)
     db.commit()
     storage.delete_prefix(prefix)
+    invalidate_storage_cache(storage)
+
+
+# --- storage usage & capacity -------------------------------------------------------------------
+
+
+@router.get("/storage/stats", response_model=StorageStatsResponseSchema)
+def get_storage_stats(
+    project_id: int | None = None,
+    principal: Principal = Depends(require_principal("models:read")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Per-section storage usage (3D models, renders, AI models, datasets) and backing storage disk capacity."""
+    if project_id is not None:
+        require_project_access(db, principal, project_id, write=False)
+    return compute_storage_stats(db, principal, storage, project_id=project_id)
 
 
 # --- 3D models ----------------------------------------------------------------------------------
 
+_BROWSER_3D_EXTENSIONS = frozenset({"glb", "gltf", "obj", "stl", "ply"})
+
 
 def _three_d_model(model: ThreeDModel, storage: Storage, *, upload: bool = False) -> ThreeDModelResponseSchema:
+    all_sizes = get_object_sizes(storage)
     data = ThreeDModelResponseSchema.model_validate(model)
+    data.size_bytes = model_3d_size_bytes(all_sizes, model)
     data.download_url = storage.presign_get(model.path)
+    ext = (model.extension or "").lower().lstrip(".")
+    if ext in _BROWSER_3D_EXTENSIONS:
+        data.preview_url = data.download_url
+        data.preview_extension = ext
+    else:
+        preview_key = f"{model.storage_prefix}preview.glb"
+        if preview_key in all_sizes:
+            data.preview_url = storage.presign_get(preview_key)
+            data.preview_extension = "glb"
     if upload:
         data.upload_url = storage.presign_put(model.path)
     return data
@@ -122,8 +162,16 @@ def get_models(
     project_id: int | None = None,
     principal: Principal = Depends(require_principal("models:read")),
     db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
 ):
-    return _list(db, principal, THREE_D_MODELS, params, ThreeDModelResponseSchema, project_id=project_id)
+    all_sizes = get_object_sizes(storage)
+
+    def _serialize(model: ThreeDModel) -> ThreeDModelResponseSchema:
+        row = ThreeDModelResponseSchema.model_validate(model)
+        row.size_bytes = model_3d_size_bytes(all_sizes, model)
+        return row
+
+    return _list(db, principal, THREE_D_MODELS, params, _serialize, project_id=project_id)
 
 
 @router.get("/3d/models/{model_id}", response_model=ThreeDModelResponseSchema)
@@ -134,6 +182,42 @@ def get_model(
     storage: Storage = Depends(get_storage),
 ):
     return _three_d_model(load_readable(db, principal, THREE_D_MODELS, model_id), storage)
+
+
+@router.post("/3d/models/{model_id}/preview", response_model=ModelPreviewJobSchema, status_code=202)
+def generate_model_preview(
+    model_id: int,
+    principal: Principal = Depends(require_principal("jobs:submit")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Export a .blend 3D model to an interactive browser-viewable preview.glb via a fast Blender worker job."""
+    from xgpu.identity.models import User
+    from xgpu.jobs.service import submit_job
+    from xgpu.workloads.base import WorkloadError
+
+    model = load_readable(db, principal, THREE_D_MODELS, model_id)
+    ext = (model.extension or "").lower().lstrip(".")
+    if ext != "blend":
+        raise HTTPException(
+            status_code=422,
+            detail=f"3D preview export is only required for .blend files (got .{ext})",
+        )
+    user = db.get(User, _owner_user_id(principal))
+    if user is None:
+        raise HTTPException(status_code=403, detail="User not found")
+    try:
+        job = submit_job(
+            db,
+            storage,
+            user,
+            "blender-render",
+            {"model_id": model.id, "preview_glb": True, "device": "CPU"},
+            project_id=model.project_id if model.project_id is not None else principal.project_id,
+        )
+    except WorkloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return ModelPreviewJobSchema(job_id=job.id, status=job.status.value, model_id=model.id)
 
 
 @router.post("/3d/models", response_model=ThreeDModelResponseSchema)
@@ -212,8 +296,16 @@ def get_renders(
     project_id: int | None = None,
     principal: Principal = Depends(require_principal("models:read")),
     db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
 ):
-    return _list(db, principal, RENDERS, params, ThreeDRenderResponseSchema, project_id=project_id)
+    all_sizes = get_object_sizes(storage)
+
+    def _serialize(render) -> ThreeDRenderResponseSchema:
+        row = ThreeDRenderResponseSchema.model_validate(render)
+        row.size_bytes = prefix_size_bytes(all_sizes, render.storage_prefix)
+        return row
+
+    return _list(db, principal, RENDERS, params, _serialize, project_id=project_id)
 
 
 @router.get("/3d/renders/{render_id}", response_model=ThreeDRenderResponseSchema)
@@ -227,6 +319,7 @@ def get_render(
 
     render = load_readable(db, principal, RENDERS, render_id)
     data = ThreeDRenderResponseSchema.model_validate(render)
+    data.size_bytes = prefix_size_bytes(get_object_sizes(storage), render.storage_prefix)
     manifest = read_published_manifest_by_ids(storage, render.user_id, render.job_id) if render.job_id else None
     if manifest and manifest.get("files"):
         data.files = [
@@ -276,6 +369,7 @@ def get_hf_client(request: Request) -> HuggingFaceClient:
 
 def _ai_model(model: AiModel, principal: Principal, storage: Storage, db: Session) -> AiModelResponseSchema:
     data = AiModelResponseSchema.model_validate(model)
+    data.size_bytes = prefix_size_bytes(get_object_sizes(storage), model.storage_prefix)
     data.files = _files(storage, model.storage_prefix)
     if can_edit(principal, model, db=db):
         data.upload = UploadPolicy(**storage.presign_post(model.storage_prefix))
@@ -288,8 +382,16 @@ def get_ai_models(
     project_id: int | None = None,
     principal: Principal = Depends(require_principal("models:read")),
     db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
 ):
-    return _list(db, principal, AI_MODELS, params, AiModelResponseSchema, project_id=project_id)
+    all_sizes = get_object_sizes(storage)
+
+    def _serialize(model: AiModel) -> AiModelResponseSchema:
+        row = AiModelResponseSchema.model_validate(model)
+        row.size_bytes = prefix_size_bytes(all_sizes, model.storage_prefix)
+        return row
+
+    return _list(db, principal, AI_MODELS, params, _serialize, project_id=project_id)
 
 
 @router.get("/ai/models/huggingface/search", response_model=HuggingFaceSearchResponseSchema)
@@ -415,6 +517,7 @@ def delete_ai_model(
 
 def _dataset(dataset: Dataset, principal: Principal, storage: Storage, db: Session) -> DatasetResponseSchema:
     data = DatasetResponseSchema.model_validate(dataset)
+    data.size_bytes = dataset_size_bytes(get_object_sizes(storage), dataset)
     if not dataset.sealed and can_edit(principal, dataset, db=db):
         data.upload = UploadPolicy(**storage.presign_post(dataset.storage_prefix))
     return data
@@ -426,8 +529,16 @@ def get_datasets(
     project_id: int | None = None,
     principal: Principal = Depends(require_principal("datasets:read")),
     db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
 ):
-    return _list(db, principal, DATASETS, params, DatasetResponseSchema, project_id=project_id)
+    all_sizes = get_object_sizes(storage)
+
+    def _serialize(dataset: Dataset) -> DatasetResponseSchema:
+        row = DatasetResponseSchema.model_validate(dataset)
+        row.size_bytes = dataset_size_bytes(all_sizes, dataset)
+        return row
+
+    return _list(db, principal, DATASETS, params, _serialize, project_id=project_id)
 
 
 @router.get("/datasets/{dataset_id}", response_model=DatasetResponseSchema)

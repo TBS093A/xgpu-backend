@@ -46,12 +46,21 @@ class ThreeDModelResponseSchema(BaseModel):
     name: str
     extension: str
     size: str
+    size_bytes: int | None = None
     path: str
     version: str
     download_url: str | None = None
     upload_url: str | None = None  # presigned PUT, only right after the row is created
+    preview_url: str | None = None  # browser-viewable 3D model URL (native glb/obj/stl/ply or exported preview.glb)
+    preview_extension: str | None = None
 
     model_config = _ORM
+
+
+class ModelPreviewJobSchema(BaseModel):
+    job_id: str
+    status: str
+    model_id: int
 
 
 # --- AI models ----------------------------------------------------------------------------------
@@ -75,6 +84,7 @@ class AiModelResponseSchema(BaseModel):
     name: str
     path: str
     is_public: bool
+    size_bytes: int | None = None
     files: list[StoredFile] | None = None
     upload: UploadPolicy | None = None  # only for the owner / project writer
 
@@ -160,6 +170,7 @@ class ThreeDRenderResponseSchema(BaseModel):
     job_id: str | None = None
     name: str
     path: str
+    size_bytes: int | None = None
     files: list[StoredFile] | None = None
 
     model_config = _ORM
@@ -222,3 +233,27 @@ class DatasetVersionResponseSchema(BaseModel):
     published_at: datetime
 
     model_config = _ORM
+
+
+# --- storage usage & capacity -------------------------------------------------------------------
+
+
+class StorageSectionStatsSchema(BaseModel):
+    label: str
+    count: int
+    size_bytes: int
+
+
+class StorageCapacitySchema(BaseModel):
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+    used_percent: float
+    source: str
+
+
+class StorageStatsResponseSchema(BaseModel):
+    sections: dict[str, StorageSectionStatsSchema]
+    total_catalog_bytes: int
+    bucket_used_bytes: int
+    capacity: StorageCapacitySchema | None = None

@@ -25,7 +25,7 @@ from xgpu.compute.lifecycle import LifecycleTransitionError, NodeLifecycleState,
 from xgpu.compute.live import present_server, present_servers
 from xgpu.compute.models import ComputePool, Server, ServerStatus, ServerType, WorkerType
 from xgpu.compute.network import discover_network_groups
-from xgpu.compute.pools import can_manage_pool
+from xgpu.compute.pools import can_manage_pool, can_use_pool
 from xgpu.compute.provisioning import create_server_provision, get_server_provision, list_server_provisions
 from xgpu.compute.schemas import (
     CapabilityCatalogItemSchema,
@@ -34,6 +34,7 @@ from xgpu.compute.schemas import (
     NodeLifecycleReasonSchema,
     NodeQuarantineRequestSchema,
     NodeUnquarantineRequestSchema,
+    ServerAvailabilityResponseSchema,
     ServerCapabilitiesUpdateSchema,
     ServerCreateSchema,
     ServerProvisionCreateSchema,
@@ -260,6 +261,40 @@ def update_network_preference(
         .all()
     )
     return discover_network_groups(rows)
+
+
+@router.get("/servers/availability", response_model=ServerAvailabilityResponseSchema)
+def get_server_availability(
+    principal: Principal = Depends(require_principal("servers:read")),
+    db: Session = Depends(get_db),
+):
+    """Count ONLINE schedulable workers available to the caller, overall and per workload capability."""
+    from xgpu.config import get_settings
+
+    cutoff = utcnow() - timedelta(seconds=get_settings().heartbeat_timeout_seconds)
+    online = (
+        db.query(Server)
+        .options(joinedload(Server.pool).joinedload(ComputePool.access_rules))
+        .filter(
+            Server.status == ServerStatus.ONLINE,
+            Server.lifecycle_state == NodeLifecycleState.SCHEDULABLE,
+            Server.last_heartbeat_at >= cutoff,
+        )
+        .all()
+    )
+    visible_ids = {row.id for row in visible(db, principal, SERVERS).all()}
+    user = db.get(User, principal.user_id) if principal.user_id is not None else None
+    usable: list[Server] = []
+    for srv in online:
+        if srv.id in visible_ids:
+            usable.append(srv)
+        elif srv.pool is not None and user is not None and can_use_pool(srv.pool, user):
+            usable.append(srv)
+    caps: dict[str, int] = {}
+    for srv in usable:
+        for cap in srv.capabilities or ():
+            caps[cap] = caps.get(cap, 0) + 1
+    return ServerAvailabilityResponseSchema(online_workers=len(usable), capabilities=caps)
 
 
 @router.get("/servers/provisions/{provision_id}", response_model=ServerProvisionResponseSchema)
