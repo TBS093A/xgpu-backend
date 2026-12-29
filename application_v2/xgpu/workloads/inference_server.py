@@ -63,7 +63,7 @@ class InferenceServerParams(AiModelParams):
     task: EndpointTask
     runtime: str = Field(
         default="simple-transformers",
-        description="Serving runtime: vllm | sglang | tgi | triton | simple-transformers",
+        description="Serving runtime: llama-cpp | vllm | sglang | tgi | triton | simple-transformers",
     )
     sharding_strategy: ShardingStrategy = Field(
         default=ShardingStrategy.NONE,
@@ -113,6 +113,31 @@ class InferenceServerParams(AiModelParams):
             "'auto' allows multi-GPU/CPU RAM offload via accelerate when needed; "
             "'single' pins all weights to one device."
         ),
+    )
+    parallel_slots: int = Field(
+        default=4,
+        ge=1,
+        le=32,
+        description="Concurrent continuous-batching slots for llama-cpp (llama-server --parallel).",
+    )
+    context_length: int = Field(
+        default=4096,
+        ge=512,
+        le=131072,
+        description="Context window length per slot for llama-cpp (llama-server -c).",
+    )
+    kv_cache_quant: Literal["f16", "q8_0", "q4_0"] = Field(
+        default="q8_0",
+        description="KV cache quantization type for llama-cpp (--cache-type-k/v).",
+    )
+    gguf_file: str | None = Field(
+        default=None,
+        max_length=256,
+        description="Optional specific .gguf filename inside the AI model folder for llama-cpp.",
+    )
+    compile_model: bool = Field(
+        default=False,
+        description="Enable static KV cache + torch.compile(mode='reduce-overhead') in simple-transformers.",
     )
     endpoint_id: str | None = Field(default=None, description="Set by the platform")
     revision_id: str | None = Field(default=None, description="Set by the platform")
@@ -185,6 +210,7 @@ class InferenceServer(AiModelWorkload):
     description = "A replica of an inference endpoint (started by the platform)."
     script = (Path(__file__).parent / "inference_scripts" / "serve.py").read_text()
     distributed_script = (Path(__file__).parent / "inference_scripts" / "distributed_serve.py").read_text()
+    llama_script = (Path(__file__).parent / "inference_scripts" / "llama_serve.py").read_text()
 
     def validate(self, db, user, raw_params):
         from xgpu.endpoints.runtimes import get_serving_runtime
@@ -293,6 +319,11 @@ class InferenceServer(AiModelWorkload):
             "gpu_memory_utilization": params.gpu_memory_utilization,
             "quantization": params.quantization,
             "device_map": params.device_map,
+            "parallel_slots": params.parallel_slots,
+            "context_length": params.context_length,
+            "kv_cache_quant": params.kv_cache_quant,
+            "gguf_file": params.gguf_file,
+            "compile_model": params.compile_model,
             "model": MODEL_DIR,
             "device": params.device.value,
             "requests": REQUESTS_DIR,
@@ -310,7 +341,12 @@ class InferenceServer(AiModelWorkload):
             env["XGPU_SHARD_STRATEGY"] = shard_plan.strategy
 
         use_distributed_script = shard_plan is not None and params.runtime == "simple-transformers"
-        chosen_script = self.distributed_script if use_distributed_script else self.script
+        if params.runtime == "llama-cpp":
+            chosen_script = self.llama_script
+        elif use_distributed_script:
+            chosen_script = self.distributed_script
+        else:
+            chosen_script = self.script
         if use_distributed_script and params.sharding_strategy == ShardingStrategy.TENSOR:
             # PyTorch 2.5 Windows builds lack libuv for c10d TCPStore; disabling libuv works on Linux & Windows.
             env["USE_LIBUV"] = "0"
@@ -334,7 +370,7 @@ class InferenceServer(AiModelWorkload):
             progress={"pattern": r"XGPU_PROGRESS:([0-9]+(?:\.[0-9]+)?)", "kind": "percent"},
             relay={"requests": REQUESTS_DIR, "responses": RESPONSES_DIR} if rank == 0 else None,
             network=network,
-            python=python_runtime(params.python) if params.runtime == "simple-transformers" else None,
+            python=python_runtime(params.python) if params.runtime in ("simple-transformers", "llama-cpp") else None,
         )
 
     def check_spec(self, params, spec: dict, rng) -> dict | None:

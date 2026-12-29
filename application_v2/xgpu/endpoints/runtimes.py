@@ -105,6 +105,15 @@ BUILTIN_SERVING_RUNTIMES: dict[str, ServingRuntimeSpec] = {
             vram_overhead_mb=1536,
         ),
         ServingRuntimeSpec(
+            runtime_id="llama-cpp",
+            image_ref="ghcr.io/ggml-org/llama.cpp:server-cuda",
+            supports_continuous_batching=True,
+            supports_tensor_parallel=True,
+            max_concurrent_requests=32,
+            vram_overhead_mb=384,
+            default_gpu_memory_utilization=0.92,
+        ),
+        ServingRuntimeSpec(
             runtime_id="simple-transformers",
             image_ref="ghcr.io/tbs093a/xgpu-serving-simple:1.0",
             supports_continuous_batching=False,

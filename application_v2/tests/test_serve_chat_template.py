@@ -7,6 +7,7 @@ without requiring a GPU runtime in unit test CI.
 import ast
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from xgpu.workloads.inference_server import InferenceServerParams
 
 SERVE = Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "inference_scripts" / "serve.py"
+LLAMA_SERVE = Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "inference_scripts" / "llama_serve.py"
 HELPERS = {
     "_extract_prompt",
     "_max_new_tokens",
@@ -28,22 +30,23 @@ HELPERS = {
     "_count_tokens",
     "_build_generation_metrics",
 }
+LLAMA_HELPERS = {"_select_gguf_model", "_merge_llama_timings"}
 CONSTANTS = {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS", "AUTO_QUANT_VRAM_RATIO"}
 
 
-def _helpers() -> dict:
-    tree = ast.parse(SERVE.read_text(encoding="utf-8"))
+def _helpers(script_path: Path = SERVE, names: set[str] = HELPERS) -> dict:
+    tree = ast.parse(script_path.read_text(encoding="utf-8"))
     keep = [
         node
         for node in tree.body
-        if (isinstance(node, ast.FunctionDef) and node.name in HELPERS)
+        if (isinstance(node, ast.FunctionDef) and node.name in names)
         or (
             isinstance(node, ast.Assign)
             and any(getattr(t, "id", "") in CONSTANTS for t in node.targets)
         )
     ]
-    namespace: dict = {"json": json, "os": os}
-    exec(compile(ast.Module(body=keep, type_ignores=[]), "serve.py", "exec"), namespace)
+    namespace: dict = {"json": json, "os": os, "re": re}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), script_path.name, "exec"), namespace)
     return namespace
 
 
@@ -219,6 +222,10 @@ def test_inline_python_command_compresses_serve_script_below_windows_32kb_limit(
     assert len(cmd[2]) < 16_000, f"compressed serve.py command too long for Windows: {len(cmd[2])}"
     assert extract_command_args(cmd) == {"task": "text-generation", "model": "/work/in/model"}
 
+    llama_src = LLAMA_SERVE.read_text(encoding="utf-8")
+    llama_cmd = inline_python_command(llama_src, {"task": "text-generation", "model": "/work/in/model", "runtime": "llama-cpp"})
+    assert len(llama_cmd[2]) < 10_000, f"compressed llama_serve.py command too long for Windows: {len(llama_cmd[2])}"
+
     # Verify a compressed script executes cleanly and receives ARGS
     big_script = "# " + ("x" * 15_000) + "\nprint(ARGS['greeting'])\n"
     run_cmd = inline_python_command(big_script, {"greeting": "hello-compressed"})
@@ -257,3 +264,58 @@ def test_build_generation_metrics_computes_tokens_per_second_ttft_and_itl():
     assert sync_metrics["timings"]["tokens_per_second"] == 20.0
     assert sync_metrics["timings"]["decode_tokens_per_second"] == 20.0
     assert sync_metrics["timings"]["inter_token_latency_ms"] == 50.0
+
+
+def test_select_gguf_model_and_merge_llama_timings(tmp_path):
+    helpers = _helpers(LLAMA_SERVE, LLAMA_HELPERS)
+    select = helpers["_select_gguf_model"]
+    merge = helpers["_merge_llama_timings"]
+
+    (tmp_path / "mmproj-model-f16.gguf").write_bytes(b"p")
+    (tmp_path / "model-q8_0.gguf").write_bytes(b"8")
+    (tmp_path / "model-Q4_K_M.gguf").write_bytes(b"4")
+    assert Path(select(str(tmp_path))).name == "model-Q4_K_M.gguf"
+    assert Path(select(str(tmp_path), preferred="model-q8_0.gguf")).name == "model-q8_0.gguf"
+
+    base = {
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "timings": {
+            "ttft_ms": None,
+            "prefill_ms": None,
+            "decode_ms": None,
+            "total_ms": 500.0,
+            "tokens_per_second": 0.0,
+            "decode_tokens_per_second": 0.0,
+            "inter_token_latency_ms": None,
+            "peak_vram_mb": 1400,
+        },
+    }
+    merged = merge(
+        {
+            "prompt_n": 24,
+            "prompt_ms": 18.5,
+            "predicted_n": 96,
+            "predicted_ms": 480.0,
+            "predicted_per_second": 200.0,
+            "predicted_per_token_ms": 5.0,
+        },
+        base,
+    )
+    assert merged["usage"] == {"prompt_tokens": 24, "completion_tokens": 96, "total_tokens": 120}
+    assert merged["timings"]["ttft_ms"] == 18.5
+    assert merged["timings"]["decode_tokens_per_second"] == 200.0
+    assert merged["timings"]["inter_token_latency_ms"] == 5.0
+
+    llama_params = InferenceServerParams(
+        ai_model_id=7,
+        task="text-generation",
+        runtime="llama-cpp",
+        parallel_slots=8,
+        context_length=8192,
+        kv_cache_quant="q8_0",
+        compile_model=True,
+    )
+    assert llama_params.runtime == "llama-cpp"
+    assert llama_params.parallel_slots == 8
+    assert llama_params.kv_cache_quant == "q8_0"
+    assert llama_params.compile_model is True

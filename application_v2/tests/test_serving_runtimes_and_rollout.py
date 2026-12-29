@@ -13,12 +13,15 @@ from xgpu.endpoints.runtimes import (
 
 
 def test_runtimes_sse_streaming_and_canary_rollback() -> None:
-    # I01: vLLM continuous batching + tensor parallel reservation check; simple-transformers fallback
+    # I01: vLLM & llama-cpp continuous batching + tensor parallel reservation check; simple-transformers fallback
     vllm = get_serving_runtime("vllm")
     plan = vllm.validate_reservation(
         gpu_count=2, vram_mb_per_gpu=24576, model_weights_mb=32000, tensor_parallel_size=2
     )
     assert plan["continuous_batching"] is True and plan["tensor_parallel_size"] == 2
+    llama = get_serving_runtime("llama-cpp")
+    llama_plan = llama.validate_reservation(gpu_count=1, vram_mb_per_gpu=6144, model_weights_mb=1200)
+    assert llama_plan["continuous_batching"] is True and llama_plan["max_concurrent_requests"] >= 16
     simple = get_serving_runtime("simple-transformers")
     with pytest.raises(ValueError, match="tensor_parallel_size"):
         simple.validate_reservation(gpu_count=2, vram_mb_per_gpu=24576, model_weights_mb=4000, tensor_parallel_size=2)

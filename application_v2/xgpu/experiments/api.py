@@ -10,14 +10,20 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from xgpu.audit.service import record_audit
-from xgpu.auth.deps import require_principal
+from xgpu.auth.deps import principal_user, require_principal
 from xgpu.auth.principal import Principal
+from xgpu.authz.guards import load_editable
+from xgpu.authz.policy import ENDPOINTS
 from xgpu.clock import utcnow
 from xgpu.db import get_db
+from xgpu.endpoints import service as endpoint_service
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion, RunMetric
 from xgpu.experiments.reproducibility import ArtifactUnavailableError, RunManifest, build_clone_spec
+from xgpu.storage.base import Storage
+from xgpu.storage.deps import get_storage
 from xgpu.tenancy.service import readable_project_ids, require_project_access
+from xgpu.workloads.base import WorkloadError
 
 router = APIRouter(tags=["experiments"])
 _metric_sink = PostgresMetricSink()
@@ -73,6 +79,21 @@ class ModelPromoteIn(BaseModel):
     stage: ModelStage
     alias: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=500)
+
+
+class ModelDeployIn(BaseModel):
+    endpoint_name: str | None = Field(default=None, max_length=200)
+    target_endpoint_id: str | None = None
+    ai_model_id: int | None = None
+    task: str = Field(default="text-generation", max_length=64)
+    runtime: str = Field(default="simple-transformers", max_length=64)
+    device: str = Field(default="CUDA", max_length=16)
+    quantization: str = Field(default="auto", max_length=16)
+    min_replicas: int = Field(default=1, ge=0, le=10)
+    max_replicas: int = Field(default=1, ge=1, le=10)
+    parallel_slots: int = Field(default=4, ge=1, le=32)
+    context_length: int = Field(default=4096, ge=512, le=131072)
+    kv_cache_quant: str = Field(default="q8_0", max_length=16)
 
 
 # --- Experiments & Runs (M01, M02, M04) ---------------------------------------------------------
@@ -258,6 +279,8 @@ def compare_experiment_runs(
                 "summary_metrics": r.summary_metrics,
                 "dataset_version_id": r.dataset_version_id,
                 "base_model_version_id": r.base_model_version_id,
+                "has_manifest": bool(r.manifest),
+                "created_at": r.created_at.isoformat(),
             }
         )
     return {"experiment_id": exp.id, "runs": matched}
@@ -477,7 +500,37 @@ def clone_run_reproducible(
 # --- Immutable Model Version Registry & Lineage (D02) -------------------------------------------
 
 
-def _present_family(fam: ModelFamily) -> dict[str, Any]:
+def _present_version(mv: ModelVersion, runs_by_id: dict[str, ExperimentRun]) -> dict[str, Any]:
+    run = runs_by_id.get(mv.source_run_id) if mv.source_run_id else None
+    return {
+        "id": mv.id,
+        "family_id": mv.family_id,
+        "version": mv.version,
+        "artifact_uri": mv.artifact_uri,
+        "artifact_digest": mv.artifact_digest,
+        "io_signature": mv.io_signature or {},
+        "source_run_id": mv.source_run_id,
+        "source_run": (
+            {
+                "id": run.id,
+                "name": run.name,
+                "experiment_id": run.experiment_id,
+                "status": run.status,
+                "params": run.params or {},
+                "summary_metrics": run.summary_metrics or {},
+            }
+            if run is not None
+            else None
+        ),
+        "base_version_id": mv.base_version_id,
+        "stage": mv.stage.value,
+        "aliases": mv.aliases or [],
+        "promotion_history": list(mv.promotion_history or []),
+        "created_at": mv.created_at.isoformat(),
+    }
+
+
+def _present_family(fam: ModelFamily, runs_by_id: dict[str, ExperimentRun]) -> dict[str, Any]:
     ordered_versions = sorted(fam.versions or [], key=lambda v: v.version, reverse=True)
     return {
         "id": fam.id,
@@ -488,21 +541,7 @@ def _present_family(fam: ModelFamily) -> dict[str, Any]:
         "model_card": fam.model_card,
         "created_at": fam.created_at.isoformat(),
         "version_count": len(ordered_versions),
-        "versions": [
-            {
-                "id": mv.id,
-                "family_id": mv.family_id,
-                "version": mv.version,
-                "artifact_uri": mv.artifact_uri,
-                "artifact_digest": mv.artifact_digest,
-                "source_run_id": mv.source_run_id,
-                "base_version_id": mv.base_version_id,
-                "stage": mv.stage.value,
-                "aliases": mv.aliases or [],
-                "created_at": mv.created_at.isoformat(),
-            }
-            for mv in ordered_versions
-        ],
+        "versions": [_present_version(mv, runs_by_id) for mv in ordered_versions],
     }
 
 
@@ -512,7 +551,7 @@ def list_model_families(
     principal: Principal = Depends(require_principal()),
     db: Session = Depends(get_db),
 ):
-    """List ModelFamilies across accessible projects including their immutable versions."""
+    """List ModelFamilies across accessible projects including immutable versions, promotion history & run metrics."""
     allowed = _authorized_experiment_project_ids(db, principal, project_id)
     if not allowed:
         return {"families": []}
@@ -522,7 +561,11 @@ def list_model_families(
         .order_by(ModelFamily.created_at.desc())
         .all()
     )
-    return {"families": [_present_family(f) for f in fams]}
+    run_ids = sorted({mv.source_run_id for f in fams for mv in (f.versions or []) if mv.source_run_id})
+    runs_by_id = (
+        {r.id: r for r in db.query(ExperimentRun).filter(ExperimentRun.id.in_(run_ids)).all()} if run_ids else {}
+    )
+    return {"families": [_present_family(f, runs_by_id) for f in fams]}
 
 
 @router.delete("/models/v1/families/{family_id}", status_code=204)
@@ -659,6 +702,104 @@ def promote_model_version(
         "stage": mv.stage.value,
         "aliases": mv.aliases,
         "promotion_history": mv.promotion_history,
+    }
+
+
+def _resolve_deploy_ai_model_id(db: Session, mv: ModelVersion, explicit_id: int | None) -> int:
+    if explicit_id is not None:
+        return int(explicit_id)
+    uri = str(mv.artifact_uri or "").strip()
+    if uri.startswith("ai-model://"):
+        tail = uri[len("ai-model://") :].split("/", 1)[0]
+        if tail.isdigit():
+            return int(tail)
+    if mv.source_run_id:
+        run = db.get(ExperimentRun, mv.source_run_id)
+        raw_id = (run.params or {}).get("ai_model_id") if run is not None else None
+        if raw_id is not None and str(raw_id).isdigit():
+            return int(raw_id)
+    raise HTTPException(
+        status_code=422,
+        detail="Provide ai_model_id or register artifact_uri as 'ai-model://<id>' to deploy this version",
+    )
+
+
+@router.post("/models/v1/versions/{version_id}/deploy", status_code=201)
+def deploy_model_version(
+    version_id: str,
+    data: ModelDeployIn,
+    principal: Principal = Depends(require_principal("endpoints:manage")),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """Deploy a registered ModelVersion as a new InferenceEndpoint or a canary EndpointRevision."""
+    mv = db.get(ModelVersion, version_id)
+    if mv is None:
+        raise HTTPException(status_code=404, detail="ModelVersion not found")
+    fam = db.get(ModelFamily, mv.family_id)
+    assert fam is not None
+    require_project_access(db, principal, fam.project_id, write=True)
+
+    ai_model_id = _resolve_deploy_ai_model_id(db, mv, data.ai_model_id)
+    user = principal_user(principal)
+    deploy_params: dict[str, Any] = {
+        "ai_model_id": ai_model_id,
+        "task": data.task,
+        "runtime": data.runtime,
+        "device": data.device,
+        "quantization": data.quantization,
+        "parallel_slots": data.parallel_slots,
+        "context_length": data.context_length,
+        "kv_cache_quant": data.kv_cache_quant,
+    }
+    try:
+        if data.target_endpoint_id:
+            endpoint = load_editable(db, principal, ENDPOINTS, data.target_endpoint_id)
+            rev = endpoint_service.create_revision(db, storage, user, endpoint, deploy_params)
+            mode = "canary_revision"
+        else:
+            ep_name = (data.endpoint_name or f"{fam.name}-v{mv.version}").strip()[:200]
+            endpoint = endpoint_service.create_endpoint(
+                db,
+                storage,
+                user,
+                ep_name,
+                deploy_params,
+                project_id=fam.project_id,
+                min_replicas=data.min_replicas,
+                max_replicas=max(data.min_replicas, data.max_replicas),
+            )
+            rev = endpoint.revisions[0]
+            mode = "new_endpoint"
+    except WorkloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    record_audit(
+        db,
+        actor=(principal.kind.value, str(principal.actor_id)),
+        action="model_version.deployed",
+        resource_type="model_version",
+        resource_id=mv.id,
+        project_id=fam.project_id,
+        after={
+            "endpoint_id": endpoint.id,
+            "revision_id": rev.id,
+            "mode": mode,
+            "runtime": data.runtime,
+            "ai_model_id": ai_model_id,
+        },
+    )
+    db.commit()
+    return {
+        "endpoint_id": endpoint.id,
+        "endpoint_name": endpoint.name,
+        "revision_id": rev.id,
+        "revision_number": rev.revision_number,
+        "version_id": mv.id,
+        "family_name": fam.name,
+        "version": mv.version,
+        "stage": mv.stage.value,
+        "mode": mode,
     }
 
 
