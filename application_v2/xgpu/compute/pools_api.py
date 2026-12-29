@@ -8,14 +8,24 @@ from sqlalchemy.orm import Session, selectinload
 
 from xgpu.auth.deps import get_current_active_user
 from xgpu.compute.models import ComputePool, ComputePoolAccess
-from xgpu.compute.pools import assign_servers_to_pool, can_manage_pool, can_use_pool, create_compute_pool
+from xgpu.compute.pools import (
+    assign_servers_to_pool,
+    can_manage_pool,
+    can_use_pool,
+    create_compute_pool,
+    merge_compute_pools,
+    pool_network_fabrics,
+    remove_server_from_pool,
+)
 from xgpu.compute.schemas import (
     ComputePoolAccessCreateSchema,
     ComputePoolAccessSchema,
     ComputePoolAssignNodesSchema,
     ComputePoolCreateSchema,
+    ComputePoolMergeSchema,
     ComputePoolResponseSchema,
     ComputePoolUpdateSchema,
+    PoolNodeSummarySchema,
 )
 from xgpu.db import get_db
 from xgpu.identity.models import User
@@ -42,6 +52,18 @@ def _load_managed_pool(db: Session, user: User, pool_id: int) -> ComputePool:
     return pool
 
 
+def _present_pool(pool: ComputePool) -> ComputePoolResponseSchema:
+    ordered_servers = sorted((pool.servers or ()), key=lambda s: s.id)
+    base = ComputePoolResponseSchema.model_validate(pool)
+    return base.model_copy(
+        update={
+            "server_ids": [s.id for s in ordered_servers],
+            "nodes": [PoolNodeSummarySchema.model_validate(s) for s in ordered_servers],
+            "fabrics": pool_network_fabrics(pool),
+        }
+    )
+
+
 @router.post("", response_model=ComputePoolResponseSchema, status_code=201)
 def create_pool(
     data: ComputePoolCreateSchema,
@@ -61,7 +83,7 @@ def create_pool(
         server_ids=data.server_ids,
         preferred_subnet=data.preferred_subnet,
     )
-    return ComputePoolResponseSchema.model_validate(pool)
+    return _present_pool(pool)
 
 
 @router.get("", response_model=list[ComputePoolResponseSchema])
@@ -71,7 +93,7 @@ def list_pools(
 ):
     pools = db.query(ComputePool).options(selectinload(ComputePool.servers)).order_by(ComputePool.id).all()
     return [
-        ComputePoolResponseSchema.model_validate(pool)
+        _present_pool(pool)
         for pool in pools
         if can_manage_pool(current_user, pool) or can_use_pool(pool, current_user)
     ]
@@ -86,7 +108,7 @@ def get_pool(
     pool = _load_pool(db, pool_id)
     if not (can_manage_pool(current_user, pool) or can_use_pool(pool, current_user)):
         raise HTTPException(status_code=403, detail="Not enough permissions")
-    return ComputePoolResponseSchema.model_validate(pool)
+    return _present_pool(pool)
 
 
 @router.put("/{pool_id}", response_model=ComputePoolResponseSchema)
@@ -120,8 +142,7 @@ def update_pool(
         after=changes,
     )
     db.commit()
-    db.refresh(pool)
-    return ComputePoolResponseSchema.model_validate(pool)
+    return _present_pool(_load_pool(db, pool.id))
 
 
 @router.post("/{pool_id}/nodes", response_model=ComputePoolResponseSchema)
@@ -139,7 +160,37 @@ def merge_pool_nodes(
         server_ids=data.server_ids,
         preferred_subnet=data.preferred_subnet,
     )
-    return ComputePoolResponseSchema.model_validate(pool)
+    return _present_pool(pool)
+
+
+@router.delete("/{pool_id}/nodes/{server_id}", response_model=ComputePoolResponseSchema)
+def eject_pool_node(
+    pool_id: int,
+    server_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a single compute node from this ComputePool (making it unassigned/standalone)."""
+    pool = remove_server_from_pool(db, current_user, pool_id, server_id)
+    return _present_pool(pool)
+
+
+@router.post("/{pool_id}/merge", response_model=ComputePoolResponseSchema)
+def merge_pools_endpoint(
+    pool_id: int,
+    data: ComputePoolMergeSchema,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Merge all nodes from ``source_pool_id`` into ``pool_id`` (optionally deleting the source pool)."""
+    pool = merge_compute_pools(
+        db,
+        current_user,
+        pool_id,
+        source_pool_id=data.source_pool_id,
+        delete_source=data.delete_source,
+    )
+    return _present_pool(pool)
 
 
 @router.delete("/{pool_id}")

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from xgpu.audit.service import record_audit
 from xgpu.authz.policy import can_edit
 from xgpu.compute.models import ComputePool, ComputePoolAccess, Server
-from xgpu.compute.network import node_fabric_keys
+from xgpu.compute.network import discover_network_groups, node_fabric_keys
 from xgpu.errors import AccessDeniedError, ConflictError, InvalidInputError, NotFoundError
 from xgpu.events.outbox import emit, server_topic
 from xgpu.identity.models import User
@@ -204,6 +204,129 @@ def assign_servers_to_pool(
         .filter(ComputePool.id == pool.id)
         .one()
     )
+
+
+def remove_server_from_pool(
+    db: Session,
+    user: User,
+    pool_id: int,
+    server_id: int,
+) -> ComputePool:
+    """Remove a single compute node from a ComputePool without deleting the node."""
+    pool = db.get(ComputePool, pool_id)
+    if pool is None:
+        raise NotFoundError("Compute pool not found")
+    if not can_manage_pool(user, pool):
+        raise AccessDeniedError("Not enough permissions to manage this compute pool")
+
+    server = db.get(Server, server_id)
+    if server is None:
+        raise NotFoundError(f"Server #{server_id} not found")
+    if not can_edit(user, server, db=db):
+        raise AccessDeniedError(f"Not enough permissions to modify server #{server_id}")
+    if server.pool_id != pool.id:
+        raise InvalidInputError(f"Server #{server_id} does not belong to pool '{pool.name}'")
+
+    server.pool_id = None
+    server.pool = None
+    emit(db, server_topic(server.id), "server.pool_removed", server_id=server.id, pool_id=pool.id)
+    record_audit(
+        db,
+        actor=user,
+        action="pool.node.removed",
+        resource_type="compute_pool",
+        resource_id=pool.id,
+        after={"pool_name": pool.name, "removed_server_id": server.id},
+    )
+    db.commit()
+    return (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == pool.id)
+        .one()
+    )
+
+
+def merge_compute_pools(
+    db: Session,
+    user: User,
+    target_pool_id: int,
+    *,
+    source_pool_id: int,
+    delete_source: bool = True,
+) -> ComputePool:
+    """Atomically move all nodes from ``source_pool_id`` into ``target_pool_id``."""
+    if target_pool_id == source_pool_id:
+        raise InvalidInputError("Cannot merge a compute pool into itself")
+
+    target = (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == target_pool_id)
+        .first()
+    )
+    if target is None:
+        raise NotFoundError("Target compute pool not found")
+    if not can_manage_pool(user, target):
+        raise AccessDeniedError("Not enough permissions to manage the target compute pool")
+
+    source = (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == source_pool_id)
+        .first()
+    )
+    if source is None:
+        raise NotFoundError("Source compute pool not found")
+    if not can_manage_pool(user, source):
+        raise AccessDeniedError("Not enough permissions to manage the source compute pool")
+
+    source_servers = list(source.servers or ())
+    for server in source_servers:
+        if not can_edit(user, server, db=db):
+            raise AccessDeniedError(f"Not enough permissions to move server #{server.id}")
+
+    moved_ids: list[int] = []
+    for server in source_servers:
+        server.pool_id = target.id
+        server.pool = target
+        moved_ids.append(server.id)
+        emit(db, server_topic(server.id), "server.pool_assigned", server_id=server.id, pool_id=target.id)
+
+    source_name = source.name
+    if delete_source:
+        db.flush()
+        db.delete(source)
+
+    record_audit(
+        db,
+        actor=user,
+        action="pool.merged",
+        resource_type="compute_pool",
+        resource_id=target.id,
+        after={
+            "target_pool": target.name,
+            "source_pool_id": source_pool_id,
+            "source_pool_name": source_name,
+            "moved_server_ids": sorted(moved_ids),
+            "deleted_source": delete_source,
+        },
+    )
+    db.commit()
+    return (
+        db.query(ComputePool)
+        .options(selectinload(ComputePool.servers))
+        .filter(ComputePool.id == target.id)
+        .one()
+    )
+
+
+def pool_network_fabrics(pool: ComputePool) -> list[dict[str, Any]]:
+    """Compute detected network fabrics shared among the nodes currently in ``pool``."""
+    servers = sorted((pool.servers or ()), key=lambda s: s.id)
+    if not servers:
+        return []
+    return discover_network_groups(servers)["fabrics"]
 
 
 def _pool_matches_fabric(pool: ComputePool, loc_key: str, subnet: str) -> bool:
