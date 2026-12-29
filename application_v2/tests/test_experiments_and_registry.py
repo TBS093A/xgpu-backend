@@ -370,6 +370,153 @@ def test_benchmark_hardware_grouping_pool_vs_cross_pool_and_case_insensitive_hf_
     assert [e.path for e in picked] == ["Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"]
 
 
+def test_hard_eval_gate_policy_speculative_decoding_and_model_quantize(api):
+    from xgpu.workloads import get_workload
+    from xgpu.workloads.base import AssignmentContext, WorkloadError
+    from xgpu.workloads.inference_scripts import quantize_gguf
+
+    client = api.client
+    alice = api.user("gate_alice")
+    proj_id = _create_project(client, alice, "GateOrg", "GateProj")
+
+    # 1) Hard Evaluation Gate blocks PRODUCTION promotion without passing run metrics (HTTP 412)
+    fam = client.post(
+        "/models/v1/families",
+        json={
+            "project_id": proj_id,
+            "name": "gated-llm",
+            "framework": "llama-cpp",
+            "require_eval_gate": True,
+            "eval_gate_rules": {"min_decode_tokens_per_second": 100.0, "max_error_rate": 0.05},
+        },
+        headers=alice,
+    )
+    assert fam.status_code == 201, fam.text
+    fam_id = fam.json()["id"]
+    assert fam.json()["require_eval_gate"] is True
+
+    mv = client.post(
+        f"/models/v1/families/{fam_id}/versions",
+        json={"artifact_uri": "ai-model://99", "artifact_digest": "sha256:" + "b" * 64},
+        headers=alice,
+    ).json()
+
+    # Blocked without override
+    blocked = client.post(
+        f"/models/v1/versions/{mv['id']}/promote",
+        json={"stage": "PRODUCTION", "note": "trying anyway"},
+        headers=alice,
+    )
+    assert blocked.status_code == 412, blocked.text
+
+    # Override requires >= 8 char audit note
+    short_note = client.post(
+        f"/models/v1/versions/{mv['id']}/promote",
+        json={"stage": "PRODUCTION", "override_gate": True, "note": "short"},
+        headers=alice,
+    )
+    assert short_note.status_code == 422
+
+    # Override with proper audit justification succeeds and logs gate_overridden=True
+    overridden = client.post(
+        f"/models/v1/versions/{mv['id']}/promote",
+        json={"stage": "PRODUCTION", "override_gate": True, "note": "Emergency hotfix approved by SRE"},
+        headers=alice,
+    )
+    assert overridden.status_code == 200, overridden.text
+    assert overridden.json()["promotion_history"][-1]["gate_overridden"] is True
+
+    # PATCH family policy & verify eval_gate passes on a fast benchmark run
+    exp = client.post(
+        "/experiments/v1/experiments",
+        json={"project_id": proj_id, "name": "gate-bench"},
+        headers=alice,
+    ).json()
+    fast_run = client.post(
+        f"/experiments/v1/experiments/{exp['id']}/runs",
+        json={"name": "fast-a2000"},
+        headers=alice,
+    ).json()
+    client.post(
+        f"/experiments/v1/runs/{fast_run['id']}/metrics",
+        json={"points": [{"name": "decode_tokens_per_second", "step": 1, "value": 155.0}]},
+        headers=alice,
+    )
+    # Mark run SUCCEEDED via PATCH policy test (manual runs start RUNNING; update gate to non-enforced or test PATCH)
+    patched = client.patch(
+        f"/models/v1/families/{fam_id}",
+        json={
+            "model_card": "## Updated Card",
+            "require_eval_gate": True,
+            "eval_gate_rules": {"require_succeeded_run": False, "min_decode_tokens_per_second": 120.0},
+        },
+        headers=alice,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["model_card"] == "## Updated Card"
+
+    mv2 = client.post(
+        f"/models/v1/families/{fam_id}/versions",
+        json={
+            "artifact_uri": "ai-model://100",
+            "artifact_digest": "sha256:" + "c" * 64,
+            "source_run_id": fast_run["id"],
+        },
+        headers=alice,
+    ).json()
+    promoted = client.post(
+        f"/models/v1/versions/{mv2['id']}/promote",
+        json={"stage": "PRODUCTION", "alias": "verified"},
+        headers=alice,
+    )
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["eval_gate"]["passed"] is True
+
+    # 2) Speculative decoding (-md) validation & endpoint creation
+    main_m = api.ai_model(alice, {"qwen-7b-q4_k_m.gguf": b"main"}, name="Qwen 7B GGUF", project_id=proj_id)
+    draft_m = api.ai_model(alice, {"qwen-0.5b-q4_k_m.gguf": b"draft"}, name="Qwen 0.5B GGUF", project_id=proj_id)
+    bad_spec = client.post(
+        "/endpoints",
+        json={
+            "name": "bad-spec",
+            "project_id": proj_id,
+            "params": {
+                "ai_model_id": main_m["id"],
+                "draft_ai_model_id": draft_m["id"],
+                "task": "text-generation",
+                "runtime": "simple-transformers",
+            },
+        },
+        headers=alice,
+    )
+    assert bad_spec.status_code == 422
+    good_spec = client.post(
+        "/endpoints",
+        json={
+            "name": "spec-llama",
+            "project_id": proj_id,
+            "min_replicas": 0,
+            "params": {
+                "ai_model_id": main_m["id"],
+                "draft_ai_model_id": draft_m["id"],
+                "draft_max": 10,
+                "task": "text-generation",
+                "runtime": "llama-cpp",
+            },
+        },
+        headers=alice,
+    )
+    assert good_spec.status_code == 201, good_spec.text
+    assert good_spec.json()["params"]["draft_ai_model_id"] == draft_m["id"]
+    assert good_spec.json()["params"]["draft_max"] == 10
+
+    # 3) model-quantize workload is registered, validates, and quantize_gguf helper cleans stem names
+    wq = get_workload("model-quantize")
+    assert wq.name == "model-quantize"
+    assert quantize_gguf._clean_stem("qwen2.5-1.5b-instruct-q8_0.gguf") == "qwen2.5-1.5b-instruct"
+    _ = (AssignmentContext, WorkloadError)
+
+
 def test_parse_metric_lines_and_benchmark_summary_math():
     from xgpu.endpoints.benchmark import summarize_benchmark_samples
     from xgpu.experiments.auto_log import parse_metric_lines

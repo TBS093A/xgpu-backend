@@ -17,6 +17,8 @@ from typing import Literal
 
 from pydantic import Field
 
+from xgpu.authz.policy import AI_MODELS, can_read
+from xgpu.catalog.models import AiModel
 from xgpu.config import get_settings
 from xgpu.workloads.ai import (
     MODEL_DIR,
@@ -35,7 +37,7 @@ from xgpu.workloads.base import (
     WorkloadError,
     register,
 )
-from xgpu.workloads.inputs import folder_inputs
+from xgpu.workloads.inputs import CHECKPOINTS, folder_files, folder_inputs
 from xgpu.workloads.python_runtime import python_runtime
 from xgpu.workloads.script_runner import torchrun_inline_command
 from xgpu.workloads.sharding import (
@@ -49,6 +51,7 @@ from xgpu.workloads.sharding import (
 
 REQUESTS_DIR = f"{WORK_IN}/requests"
 RESPONSES_DIR = f"{WORK_OUT}/responses"
+DRAFT_MODEL_DIR = f"{WORK_IN}/draft_model"
 
 
 class EndpointTask(str, enum.Enum):
@@ -134,6 +137,22 @@ class InferenceServerParams(AiModelParams):
         default=None,
         max_length=256,
         description="Optional specific .gguf filename inside the AI model folder for llama-cpp.",
+    )
+    draft_ai_model_id: int | None = Field(
+        default=None,
+        description="Optional smaller GGUF AI model ID for llama-cpp speculative decoding (-md).",
+    )
+    draft_max: int = Field(
+        default=8,
+        ge=1,
+        le=32,
+        description="Maximum draft tokens per speculative decoding step (--draft-max).",
+    )
+    draft_p_min: float = Field(
+        default=0.75,
+        gt=0.0,
+        le=1.0,
+        description="Minimum draft acceptance probability (--draft-p-min).",
     )
     compile_model: bool = Field(
         default=False,
@@ -221,10 +240,27 @@ class InferenceServer(AiModelWorkload):
         except KeyError as exc:
             raise WorkloadError(str(exc), status_code=422) from exc
         _validate_sharding(params, spec)
+        if params.draft_ai_model_id is not None:
+            if params.runtime != "llama-cpp":
+                raise WorkloadError(
+                    "draft_ai_model_id (speculative decoding) is only supported with runtime='llama-cpp'",
+                    status_code=422,
+                )
+            draft = db.get(AiModel, params.draft_ai_model_id)
+            if draft is None:
+                raise WorkloadError("Draft AI model not found", status_code=404)
+            if not can_read(db, user, draft, AI_MODELS):
+                raise WorkloadError("Not enough permissions for the draft AI model", status_code=403)
         return params
 
     def resolve(self, db, params: InferenceServerParams, storage) -> dict:
         resolved = super().resolve(db, params, storage)
+        if params.draft_ai_model_id is not None:
+            draft = db.get(AiModel, params.draft_ai_model_id)
+            resolved["_draft_model_prefix"] = draft.storage_prefix
+            resolved["_draft_model_files"] = folder_files(
+                storage, draft.storage_prefix, "Draft AI model", exclude_prefixes=(f"{CHECKPOINTS}/",)
+            )
         if params.nodes > 1:
             arch = read_model_architecture_info(storage, resolved["_model_prefix"], resolved["_model_files"])
             if "num_layers" in arch:
@@ -323,12 +359,20 @@ class InferenceServer(AiModelWorkload):
             "context_length": params.context_length,
             "kv_cache_quant": params.kv_cache_quant,
             "gguf_file": params.gguf_file,
+            "draft_max": params.draft_max,
+            "draft_p_min": params.draft_p_min,
             "compile_model": params.compile_model,
             "model": MODEL_DIR,
             "device": params.device.value,
             "requests": REQUESTS_DIR,
             "responses": RESPONSES_DIR,
         }
+        inputs = folder_inputs(ctx.storage, stored["_model_prefix"], model_files, MODEL_DIR)
+        if stored.get("_draft_model_prefix") and stored.get("_draft_model_files"):
+            args["draft_model"] = DRAFT_MODEL_DIR
+            inputs = inputs + folder_inputs(
+                ctx.storage, stored["_draft_model_prefix"], stored["_draft_model_files"], DRAFT_MODEL_DIR
+            )
         if shard_plan is not None:
             args["distributed"] = shard_plan.to_dict()
             args["rank"] = rank
@@ -366,7 +410,7 @@ class InferenceServer(AiModelWorkload):
             image=image,
             command=command,
             env=env,
-            inputs=folder_inputs(ctx.storage, stored["_model_prefix"], model_files, MODEL_DIR),
+            inputs=inputs,
             progress={"pattern": r"XGPU_PROGRESS:([0-9]+(?:\.[0-9]+)?)", "kind": "percent"},
             relay={"requests": REQUESTS_DIR, "responses": RESPONSES_DIR} if rank == 0 else None,
             network=network,

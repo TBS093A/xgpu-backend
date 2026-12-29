@@ -11,6 +11,7 @@ from xgpu.workloads import (  # noqa: F401, I001 - registration order
     batch_inference,
     image_generation,
     lora_finetune,
+    model_quantize,
     pytorch_ddp,
     diloco,
     container_batch,

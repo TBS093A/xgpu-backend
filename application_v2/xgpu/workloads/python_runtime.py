@@ -20,6 +20,7 @@ AI_WORKLOAD_CAPABILITIES: tuple[str, ...] = (
     "inference-server",
     "image-generation",
     "lora-finetune",
+    "model-quantize",
     "pytorch-ddp",
     "diloco",
 )

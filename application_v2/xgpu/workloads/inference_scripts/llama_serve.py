@@ -197,7 +197,7 @@ def _free_local_port():
         return sock.getsockname()[1]
 
 
-def _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, flash_attn):
+def _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, flash_attn, draft_gguf=None):
     ngl = "999" if args.get("device", "CUDA") == "CUDA" else "0"
     cmd = [
         bin_path,
@@ -212,6 +212,13 @@ def _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, flash
         "-fa", flash_attn,
         "--metrics",
     ]
+    if draft_gguf:
+        cmd.extend([
+            "-md", draft_gguf,
+            "-ngld", ngl,
+            "--draft-max", str(max(1, min(int(args.get("draft_max") or 8), 32))),
+            "--draft-p-min", str(float(args.get("draft_p_min") or 0.75)),
+        ])
     if args.get("task") == "embeddings":
         cmd.append("--embedding")
     env = dict(os.environ)
@@ -379,14 +386,17 @@ def _start_engine():
     _emit_progress(5, "Initializing llama-cpp runtime")
     bin_path = _find_llama_server()
     gguf_path = _select_gguf_model(args["model"], args.get("gguf_file"))
+    draft_dir = args.get("draft_model")
+    draft_gguf = _select_gguf_model(draft_dir) if draft_dir and os.path.isdir(draft_dir) else None
     slots = max(1, min(int(args.get("parallel_slots") or 4), 32))
     ctx_per_slot = max(512, int(args.get("context_length") or 4096))
     total_ctx = min(ctx_per_slot * slots, 131072)
     kv_q = str(args.get("kv_cache_quant") or "q8_0")
     port = _free_local_port()
     url = f"http://127.0.0.1:{port}"
-    _emit_progress(15, f"Starting llama-server ({os.path.basename(gguf_path)}, slots={slots})")
-    proc = _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, "on")
+    spec_tag = f" + draft={os.path.basename(draft_gguf)}" if draft_gguf else ""
+    _emit_progress(15, f"Starting llama-server ({os.path.basename(gguf_path)}{spec_tag}, slots={slots})")
+    proc = _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, kv_q, "on", draft_gguf=draft_gguf)
     if not _wait_llama_health(proc, url):
         if proc.poll() is None:
             proc.terminate()
@@ -394,7 +404,7 @@ def _start_engine():
             print("Retrying llama-server with flash-attn=off & f16 KV cache (legacy GPU fallback)", flush=True)
             port = _free_local_port()
             url = f"http://127.0.0.1:{port}"
-            proc = _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, "f16", "off")
+            proc = _spawn_llama_server(bin_path, gguf_path, port, slots, total_ctx, "f16", "off", draft_gguf=draft_gguf)
             if not _wait_llama_health(proc, url):
                 raise RuntimeError("llama-server failed to become healthy")
         else:
