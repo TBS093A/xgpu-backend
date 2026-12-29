@@ -62,6 +62,33 @@ class ComputePoolAssignNodesSchema(BaseModel):
     )
 
 
+class ComputePoolMergeSchema(BaseModel):
+    """Merge all nodes from ``source_pool_id`` into the target ComputePool."""
+
+    source_pool_id: int
+    delete_source: bool = Field(
+        default=True,
+        description="Delete the now-empty source pool after moving its nodes into the target pool",
+    )
+
+
+class PoolNodeSummarySchema(BaseModel):
+    """Compact summary of a node belonging to a ComputePool (for pool overview & network view)."""
+
+    id: int
+    name: str
+    status: ServerStatus
+    site: str
+    address: str | None = None
+    public_ip: str | None = None
+    preferred_subnet: str | None = None
+    gpu: list | dict | None = None
+    network_interfaces: list[dict] | None = None
+    capabilities: list[str] | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class ComputePoolAccessCreateSchema(BaseModel):
     user_id: int | None = None
     role: UserRole | None = None
@@ -90,6 +117,8 @@ class ComputePoolResponseSchema(BaseModel):
     taints: list[dict] | None = None
     access_policy: PoolAccessPolicy
     server_ids: list[int] = Field(default_factory=list)
+    nodes: list[PoolNodeSummarySchema] = Field(default_factory=list)
+    fabrics: list[dict] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

@@ -167,6 +167,11 @@ def _node_info(node: Any) -> dict[str, Any]:
     raw_ifaces = getattr(node, "network_interfaces", None) or ()
     status_val = getattr(node, "status", None)
     status_str = status_val.value if hasattr(status_val, "value") else str(status_val or "ONLINE")
+    pool_obj = getattr(node, "pool", None)
+    pool_labels = getattr(pool_obj, "labels", None) if pool_obj is not None else None
+    pool_auto_merge = bool(
+        isinstance(pool_labels, Mapping) and str(pool_labels.get("fabric.auto_merge", "")).strip().lower() == "true"
+    )
     return {
         "server_id": server_id,
         "name": str(getattr(node, "name", f"node-{server_id}")),
@@ -174,6 +179,7 @@ def _node_info(node: Any) -> dict[str, Any]:
         "site": site,
         "pool_id": getattr(node, "pool_id", None),
         "pool_name": getattr(node, "pool_name", None),
+        "pool_auto_merge": pool_auto_merge,
         "public_ip": str(public_ip) if public_ip else None,
         "preferred_subnet": str(preferred_subnet) if preferred_subnet else None,
         "address": getattr(node, "address", None) or None,
@@ -333,6 +339,30 @@ def select_best_shared_network(
     return candidates[0]
 
 
+def _summarize_fabric_pools(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    pool_groups: dict[tuple[int, str], dict[str, Any]] = {}
+    for m in members:
+        if m.get("pool_id") is not None and m.get("pool_name"):
+            key = (int(m["pool_id"]), str(m["pool_name"]))
+            grp = pool_groups.setdefault(
+                key,
+                {"id": key[0], "name": key[1], "server_ids": [], "auto_merge": False},
+            )
+            grp["server_ids"].append(m["server_id"])
+            if m.get("pool_auto_merge"):
+                grp["auto_merge"] = True
+    return [
+        {
+            "id": grp["id"],
+            "name": grp["name"],
+            "member_count": len(grp["server_ids"]),
+            "server_ids": sorted(grp["server_ids"]),
+            "auto_merge": grp["auto_merge"],
+        }
+        for grp in sorted(pool_groups.values(), key=lambda g: (-len(g["server_ids"]), g["name"]))
+    ]
+
+
 def _build_fabric_record(
     loc_key: str,
     subnet: str,
@@ -378,6 +408,7 @@ def _build_fabric_record(
                 "site": info["site"],
                 "pool_id": info["pool_id"],
                 "pool_name": info["pool_name"],
+                "pool_auto_merge": info["pool_auto_merge"],
                 "ip": str(nic["ip"]),
                 "cidr": str(nic.get("cidr") or nic["ip"]),
                 "interface": str(nic["name"]),
@@ -392,14 +423,7 @@ def _build_fabric_record(
     site_label = sorted(sites)[0] if len(sites) == 1 else (", ".join(sorted(sites)) if sites else "default")
     nat_ip = sorted(nat_ips)[0] if len(nat_ips) == 1 else None
     pool_names = sorted({m["pool_name"] for m in members if m.get("pool_name")})
-    pool_counts: dict[tuple[int, str], int] = defaultdict(int)
-    for m in members:
-        if m.get("pool_id") is not None and m.get("pool_name"):
-            pool_counts[(int(m["pool_id"]), str(m["pool_name"]))] += 1
-    fabric_pools = [
-        {"id": pid, "name": pname, "member_count": count}
-        for (pid, pname), count in sorted(pool_counts.items(), key=lambda kv: (-kv[1], kv[0][1]))
-    ]
+    fabric_pools = _summarize_fabric_pools(members)
     unassigned_server_ids = [m["server_id"] for m in members if m.get("pool_id") is None]
     return {
         "id": f"{loc_key}|{subnet}",
@@ -419,6 +443,7 @@ def _build_fabric_record(
         "pool_names": pool_names,
         "pools": fabric_pools,
         "unassigned_server_ids": unassigned_server_ids,
+        "all_assigned": bool(members) and len(unassigned_server_ids) == 0,
         "server_ids": [m["server_id"] for m in members],
         "members": members,
     }

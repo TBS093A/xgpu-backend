@@ -1536,6 +1536,26 @@
     "title": "ComputePoolCreateSchema",
     "type": "object"
    },
+   "ComputePoolMergeSchema": {
+    "description": "Merge all nodes from ``source_pool_id`` into the target ComputePool.",
+    "properties": {
+     "delete_source": {
+      "default": true,
+      "description": "Delete the now-empty source pool after moving its nodes into the target pool",
+      "title": "Delete Source",
+      "type": "boolean"
+     },
+     "source_pool_id": {
+      "title": "Source Pool Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_pool_id"
+    ],
+    "title": "ComputePoolMergeSchema",
+    "type": "object"
+   },
    "ComputePoolResponseSchema": {
     "properties": {
      "access_policy": {
@@ -1556,6 +1576,14 @@
        }
       ],
       "title": "Description"
+     },
+     "fabrics": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Fabrics",
+      "type": "array"
      },
      "id": {
       "title": "Id",
@@ -1578,6 +1606,13 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/PoolNodeSummarySchema"
+      },
+      "title": "Nodes",
+      "type": "array"
      },
      "owner_id": {
       "anyOf": [
@@ -6451,6 +6486,112 @@
     ],
     "title": "PoolAccessPolicy",
     "type": "string"
+   },
+   "PoolNodeSummarySchema": {
+    "description": "Compact summary of a node belonging to a ComputePool (for pool overview & network view).",
+    "properties": {
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
+     "capabilities": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capabilities"
+     },
+     "gpu": {
+      "anyOf": [
+       {
+        "items": {},
+        "type": "array"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gpu"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "network_interfaces": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Network Interfaces"
+     },
+     "preferred_subnet": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preferred Subnet"
+     },
+     "public_ip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Public Ip"
+     },
+     "site": {
+      "title": "Site",
+      "type": "string"
+     },
+     "status": {
+      "$ref": "#/components/schemas/ServerStatus"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "status",
+     "site"
+    ],
+    "title": "PoolNodeSummarySchema",
+    "type": "object"
    },
    "PoolWorkloadKind": {
     "description": "Primary workload specialization of a compute pool (S03).",
@@ -19137,6 +19278,64 @@
     ]
    }
   },
+  "/pools/{pool_id}/merge": {
+   "post": {
+    "description": "Merge all nodes from ``source_pool_id`` into ``pool_id`` (optionally deleting the source pool).",
+    "operationId": "merge_pools_endpoint_pools__pool_id__merge_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pool_id",
+      "required": true,
+      "schema": {
+       "title": "Pool Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ComputePoolMergeSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ComputePoolResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Merge Pools Endpoint",
+    "tags": [
+     "pools"
+    ]
+   }
+  },
   "/pools/{pool_id}/nodes": {
    "post": {
     "description": "Merge one or more compute nodes into an existing ComputePool (optionally pinning their distributed subnet).",
@@ -19190,6 +19389,63 @@
      }
     ],
     "summary": "Merge Pool Nodes",
+    "tags": [
+     "pools"
+    ]
+   }
+  },
+  "/pools/{pool_id}/nodes/{server_id}": {
+   "delete": {
+    "description": "Remove a single compute node from this ComputePool (making it unassigned/standalone).",
+    "operationId": "eject_pool_node_pools__pool_id__nodes__server_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pool_id",
+      "required": true,
+      "schema": {
+       "title": "Pool Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "server_id",
+      "required": true,
+      "schema": {
+       "title": "Server Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ComputePoolResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Eject Pool Node",
     "tags": [
      "pools"
     ]

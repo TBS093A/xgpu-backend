@@ -510,8 +510,17 @@ def test_merge_and_auto_merge_new_nodes_into_existing_fabric_pool(api):
 
     nets_before = api.client.get("/servers/networks", headers=alice).json()
     fab_before = next(f for f in nets_before["fabrics"] if f["subnet"] == "192.168.18.0/24")
-    assert fab_before["pools"] == [{"id": pool_manual["id"], "name": "home-fabric-pool", "member_count": 1}]
+    assert fab_before["pools"] == [
+        {
+            "id": pool_manual["id"],
+            "name": "home-fabric-pool",
+            "member_count": 1,
+            "server_ids": [n1["id"]],
+            "auto_merge": False,
+        }
+    ]
     assert fab_before["unassigned_server_ids"] == [n2["id"]]
+    assert fab_before["all_assigned"] is False
 
     # Manual merge via POST /pools/{id}/nodes merges n2 cleanly (and rejects Bob's node)
     assert (
@@ -558,3 +567,84 @@ def test_merge_and_auto_merge_new_nodes_into_existing_fabric_pool(api):
     # 3. Bob's node on the same NAT/subnet must NOT merge into Alice's pool!
     r5 = report_nic(n5_bob, "192.168.18.14", public_ip="31.130.98.38")
     assert r5["pool_id"] is None
+
+
+def test_remove_node_from_pool_and_merge_pools_with_network_summary(api):
+    alice = api.user("alice")
+    bob = api.user("bob")
+    n1 = api.server(alice, capabilities=("pytorch-ddp",))
+    n2 = api.server(alice, capabilities=("pytorch-ddp",))
+    n3 = api.server(alice, capabilities=("pytorch-ddp",))
+
+    for node, ip in ((n1, "10.10.0.10"), (n2, "10.10.0.11"), (n3, "10.10.0.12")):
+        r = api.client.put(
+            "/agent/v1/self",
+            json={
+                "site": "lab-1",
+                "network_interfaces": [
+                    {
+                        "name": "eth0",
+                        "ip": ip,
+                        "cidr": f"{ip}/24",
+                        "subnet": "10.10.0.0/24",
+                        "kind": "ethernet",
+                        "speed_mbps": 10000,
+                        "is_private": True,
+                    }
+                ],
+            },
+            headers=node["agent"],
+        )
+        assert r.status_code == 200, r.text
+
+    p1 = api.client.post(
+        "/pools",
+        json={"name": "lab-pool-a", "workload_kind": "training", "region": "lab-1", "server_ids": [n1["id"], n2["id"]]},
+        headers=alice,
+    ).json()
+    p2 = api.client.post(
+        "/pools",
+        json={"name": "lab-pool-b", "workload_kind": "training", "region": "lab-1", "server_ids": [n3["id"]]},
+        headers=alice,
+    ).json()
+
+    # Enriched pool response includes member nodes and detected fabrics
+    fetched = api.client.get(f"/pools/{p1['id']}", headers=alice).json()
+    assert [n["id"] for n in fetched["nodes"]] == sorted([n1["id"], n2["id"]])
+    assert len(fetched["fabrics"]) == 1 and fetched["fabrics"][0]["subnet"] == "10.10.0.0/24"
+
+    # Network groups detects all 3 nodes are assigned across 2 pools (all_assigned=True)
+    nets = api.client.get("/servers/networks", headers=alice).json()
+    fab = next(f for f in nets["fabrics"] if f["subnet"] == "10.10.0.0/24")
+    assert fab["all_assigned"] is True
+    assert fab["unassigned_server_ids"] == []
+    assert len(fab["pools"]) == 2
+
+    # Bob cannot eject a node or merge Alice's pools
+    assert api.client.delete(f"/pools/{p1['id']}/nodes/{n2['id']}", headers=bob).status_code == 403
+    assert api.client.post(f"/pools/{p1['id']}/merge", json={"source_pool_id": p2["id"]}, headers=bob).status_code == 403
+
+    # Alice ejects n2 -> n2 becomes unassigned/standalone in network groups
+    after_eject = api.client.delete(f"/pools/{p1['id']}/nodes/{n2['id']}", headers=alice)
+    assert after_eject.status_code == 200, after_eject.text
+    assert after_eject.json()["server_ids"] == [n1["id"]]
+    # Ejecting again fails cleanly (422)
+    assert api.client.delete(f"/pools/{p1['id']}/nodes/{n2['id']}", headers=alice).status_code == 422
+
+    nets2 = api.client.get("/servers/networks", headers=alice).json()
+    fab2 = next(f for f in nets2["fabrics"] if f["subnet"] == "10.10.0.0/24")
+    assert fab2["all_assigned"] is False
+    assert fab2["unassigned_server_ids"] == [n2["id"]]
+
+    # Self-merge rejected (422)
+    assert api.client.post(f"/pools/{p1['id']}/merge", json={"source_pool_id": p1["id"]}, headers=alice).status_code == 422
+
+    # Merge lab-pool-b into lab-pool-a -> n3 moves to lab-pool-a and lab-pool-b is deleted
+    merged = api.client.post(
+        f"/pools/{p1['id']}/merge",
+        json={"source_pool_id": p2["id"], "delete_source": True},
+        headers=alice,
+    )
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["server_ids"] == sorted([n1["id"], n3["id"]])
+    assert api.client.get(f"/pools/{p2['id']}", headers=alice).status_code == 404
