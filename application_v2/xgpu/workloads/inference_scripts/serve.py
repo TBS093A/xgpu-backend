@@ -171,13 +171,93 @@ def _generation_kwargs(data):
     return kwargs
 
 
+def _count_tokens(tokenizer, text):
+    """Exact token count via tokenizer when available, else whitespace estimate."""
+    text = str(text or "")
+    if not text:
+        return 0
+    if tokenizer is not None:
+        try:
+            encoded = tokenizer.encode(text, add_special_tokens=False)
+            return int(len(encoded))
+        except Exception:
+            pass
+    return len(text.split())
+
+
+def _peak_vram_mb():
+    try:
+        if torch.cuda.is_available():
+            peak = max(int(torch.cuda.memory_allocated()), int(torch.cuda.max_memory_allocated()))
+            return round(peak / (1024 * 1024))
+    except Exception:
+        pass
+    return None
+
+
+def _build_generation_metrics(prompt_tokens, completion_tokens, started_at, first_token_at, finished_at, peak_vram_mb=None):
+    """Build standard OpenAI-compatible ``usage`` + detailed ``timings`` (tok/s, TTFT, ITL)."""
+    p_tok = max(0, int(prompt_tokens or 0))
+    c_tok = max(0, int(completion_tokens or 0))
+    total_s = max(1e-4, float(finished_at) - float(started_at))
+    total_ms = total_s * 1000.0
+    tok_s = round(c_tok / total_s, 2) if c_tok > 0 else 0.0
+
+    ttft_ms = None
+    prefill_ms = None
+    decode_ms = None
+    decode_tok_s = tok_s
+    itl_ms = round(total_ms / c_tok, 2) if c_tok > 0 else None
+
+    if first_token_at is not None and first_token_at >= started_at:
+        ttft_ms = round(max(0.0, (float(first_token_at) - float(started_at)) * 1000.0), 2)
+        prefill_ms = ttft_ms
+        decode_s = max(0.0, float(finished_at) - float(first_token_at))
+        decode_ms = round(decode_s * 1000.0, 2)
+        if c_tok > 1 and decode_s > 1e-4:
+            decode_tok_s = round((c_tok - 1) / decode_s, 2)
+            itl_ms = round((decode_s * 1000.0) / (c_tok - 1), 2)
+        elif c_tok == 1:
+            decode_tok_s = tok_s
+            itl_ms = round(total_ms, 2)
+
+    timings = {
+        "ttft_ms": ttft_ms,
+        "prefill_ms": prefill_ms,
+        "decode_ms": decode_ms,
+        "total_ms": round(total_ms, 2),
+        "tokens_per_second": tok_s,
+        "decode_tokens_per_second": decode_tok_s,
+        "inter_token_latency_ms": itl_ms,
+        "peak_vram_mb": peak_vram_mb,
+    }
+    usage = {
+        "prompt_tokens": p_tok,
+        "completion_tokens": c_tok,
+        "total_tokens": p_tok + c_tok,
+    }
+    return {"usage": usage, "timings": timings}
+
+
 def answer(run, data):
     task = args["task"]
     if task == "text-generation":
+        prompt_text = _text_input(run, data)
+        tokenizer = getattr(run, "tokenizer", None)
+        prompt_tokens = _count_tokens(tokenizer, prompt_text)
+        started_at = time.perf_counter()
         generated = run(
-            _text_input(run, data), return_full_text=False, **_generation_kwargs(data)
+            prompt_text, return_full_text=False, **_generation_kwargs(data)
         )
-        return {"text": generated[0]["generated_text"]}
+        finished_at = time.perf_counter()
+        text = generated[0]["generated_text"]
+        completion_tokens = _count_tokens(tokenizer, text)
+        return {
+            "text": text,
+            **_build_generation_metrics(
+                prompt_tokens, completion_tokens, started_at, None, finished_at, _peak_vram_mb()
+            ),
+        }
     if task == "embeddings":
         vectors = torch.as_tensor(run(str(data["text"]))).squeeze(0)
         pooled = torch.nn.functional.normalize(vectors.mean(dim=0), dim=0)
@@ -256,7 +336,7 @@ def _text_input(run, data):
     return _extract_prompt(data)
 
 
-def _stream_from_thread(streamer, generate_fn, name):
+def _stream_from_thread(streamer, generate_fn, name, *, tokenizer=None, prompt_tokens=0):
     """Run ``generate_fn`` in a daemon thread while draining ``streamer`` into JSONL chunks."""
     worker_error = []
 
@@ -266,6 +346,8 @@ def _stream_from_thread(streamer, generate_fn, name):
         except Exception as exc:  # pragma: no cover - surfaced to caller
             worker_error.append(exc)
 
+    started_at = time.perf_counter()
+    first_token_at = None
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     parts = []
@@ -275,17 +357,25 @@ def _stream_from_thread(streamer, generate_fn, name):
             cancelled = True
             break
         if piece:
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
             parts.append(piece)
             _append_chunk(name, [piece], done=False)
     if not cancelled:
         thread.join(timeout=5.0)
+    finished_at = time.perf_counter()
     if worker_error and not cancelled:
         raise worker_error[0]
+    text = "".join(parts)
+    completion_tokens = _count_tokens(tokenizer, text)
+    metrics = _build_generation_metrics(
+        prompt_tokens, completion_tokens, started_at, first_token_at, finished_at, _peak_vram_mb()
+    )
     if cancelled:
         _append_chunk(name, [], done=True, error="Client disconnected")
-        return {"text": "".join(parts), "cancelled": True}
+        return {"text": text, "cancelled": True, **metrics}
     _append_chunk(name, [], done=True)
-    return {"text": "".join(parts)}
+    return {"text": text, **metrics}
 
 
 def _answer_transformers_stream(run, data, name):
@@ -298,12 +388,15 @@ def _answer_transformers_stream(run, data, name):
         if out.get("text"):
             _append_chunk(name, [out["text"]], done=True)
         return out
+    prompt_tokens = _count_tokens(tokenizer, prompt)
     streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
     gen_kwargs = _generation_kwargs(data)
     return _stream_from_thread(
         streamer,
         lambda: run(prompt, return_full_text=False, streamer=streamer, **gen_kwargs),
         name,
+        tokenizer=tokenizer,
+        prompt_tokens=prompt_tokens,
     )
 
 
@@ -363,17 +456,27 @@ def _answer_multimodal(engine, data, name):
     inputs = _prepare_multimodal_inputs(processor, model, data)
     gen_kwargs = _generation_kwargs(data)
     tokenizer = getattr(processor, "tokenizer", processor)
+    prompt_tokens = int(inputs["input_ids"].shape[-1])
     if data.get("stream"):
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
         return _stream_from_thread(
             streamer,
             lambda: _generate_inference(model, inputs, gen_kwargs, streamer=streamer),
             name,
+            tokenizer=tokenizer,
+            prompt_tokens=prompt_tokens,
         )
+    started_at = time.perf_counter()
     out_ids = _generate_inference(model, inputs, gen_kwargs)
-    input_len = inputs["input_ids"].shape[-1]
-    text = tokenizer.decode(out_ids[0][input_len:], skip_special_tokens=True)
-    return {"text": text}
+    finished_at = time.perf_counter()
+    completion_tokens = max(0, int(out_ids.shape[-1]) - prompt_tokens)
+    text = tokenizer.decode(out_ids[0][prompt_tokens:], skip_special_tokens=True)
+    return {
+        "text": text,
+        **_build_generation_metrics(
+            prompt_tokens, completion_tokens, started_at, None, finished_at, _peak_vram_mb()
+        ),
+    }
 
 
 def _generate_inference(model, inputs, gen_kwargs, streamer=None):
@@ -774,9 +877,11 @@ def _answer_vllm_step(engine, data, name):
     temp = float(data.get("temperature", 0.7))
     stream = bool(data.get("stream", False))
     req_id = name[:-5] if name.endswith(".json") else name
+    started_at = time.perf_counter()
     engine.add_request(req_id, prompt, SamplingParams(max_tokens=tokens, temperature=temp))
     emitted = ""
     cancelled = False
+    stats = {"first_token_at": None, "prompt_tokens": 0, "completion_tokens": 0}
     while engine.has_unfinished_requests():
         if _is_cancelled(name):
             try:
@@ -785,22 +890,39 @@ def _answer_vllm_step(engine, data, name):
                 pass
             cancelled = True
             break
-        emitted = _drain_vllm_step(engine.step(), req_id, emitted, stream, name)
+        emitted = _drain_vllm_step(engine.step(), req_id, emitted, stream, name, stats)
+    finished_at = time.perf_counter()
     if stream:
         _append_chunk(name, [], done=True, error="Client disconnected" if cancelled else None)
-    result = {"text": emitted, "runtime": "vllm"}
+    prompt_toks = stats["prompt_tokens"] or len(prompt.split())
+    comp_toks = stats["completion_tokens"] or len(emitted.split())
+    result = {
+        "text": emitted,
+        "runtime": "vllm",
+        **_build_generation_metrics(
+            prompt_toks, comp_toks, started_at, stats["first_token_at"], finished_at, _peak_vram_mb()
+        ),
+    }
     if cancelled:
         result["cancelled"] = True
     return result
 
 
-def _drain_vllm_step(step_outputs, req_id, emitted, stream, name):
+def _drain_vllm_step(step_outputs, req_id, emitted, stream, name, stats):
     for req_out in step_outputs:
         if getattr(req_out, "request_id", None) != req_id:
             continue
-        full_text = req_out.outputs[0].text if req_out.outputs else ""
+        p_ids = getattr(req_out, "prompt_token_ids", None)
+        if p_ids is not None:
+            stats["prompt_tokens"] = len(p_ids)
+        first_out = req_out.outputs[0] if req_out.outputs else None
+        if first_out is not None and getattr(first_out, "token_ids", None) is not None:
+            stats["completion_tokens"] = len(first_out.token_ids)
+        full_text = first_out.text if first_out is not None else ""
         delta = full_text[len(emitted) :]
         if delta:
+            if stats["first_token_at"] is None:
+                stats["first_token_at"] = time.perf_counter()
             emitted = full_text
             if stream:
                 _append_chunk(name, [delta], done=False)
@@ -816,11 +938,21 @@ def _answer_vllm(engine, data, name):
     tokens = _max_new_tokens(data)
     temp = float(data.get("temperature", 0.7))
     stream = bool(data.get("stream", False))
+    started_at = time.perf_counter()
     outputs = engine.generate([prompt], SamplingParams(max_tokens=tokens, temperature=temp))
-    text = outputs[0].outputs[0].text if outputs and outputs[0].outputs else ""
+    finished_at = time.perf_counter()
+    req_out = outputs[0] if outputs else None
+    first_out = req_out.outputs[0] if req_out and req_out.outputs else None
+    text = first_out.text if first_out is not None else ""
+    prompt_toks = len(getattr(req_out, "prompt_token_ids", None) or ()) or len(prompt.split())
+    comp_toks = len(getattr(first_out, "token_ids", None) or ()) or len(text.split())
     if stream:
         _append_chunk(name, [text] if text else [], done=True)
-    return {"text": text, "runtime": "vllm"}
+    return {
+        "text": text,
+        "runtime": "vllm",
+        **_build_generation_metrics(prompt_toks, comp_toks, started_at, None, finished_at, _peak_vram_mb()),
+    }
 
 
 _STOP_EVENT = threading.Event()

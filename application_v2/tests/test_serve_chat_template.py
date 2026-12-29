@@ -25,6 +25,8 @@ HELPERS = {
     "_generation_kwargs",
     "_plan_compute_first_device_map",
     "_dedup_unit_bytes",
+    "_count_tokens",
+    "_build_generation_metrics",
 }
 CONSTANTS = {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS", "AUTO_QUANT_VRAM_RATIO"}
 
@@ -218,3 +220,35 @@ def test_inline_python_command_compresses_serve_script_below_windows_32kb_limit(
     assert len(run_cmd[2]) < 2_000
     proc = subprocess.run([sys.executable, *run_cmd[1:]], check=True, capture_output=True, text=True)
     assert proc.stdout.strip() == "hello-compressed"
+
+
+def test_build_generation_metrics_computes_tokens_per_second_ttft_and_itl():
+    helpers = _helpers()
+    build = helpers["_build_generation_metrics"]
+    count = helpers["_count_tokens"]
+
+    class DummyTokenizer:
+        def encode(self, text, add_special_tokens=False):
+            return text.split()
+
+    assert count(DummyTokenizer(), "hello world gpu") == 3
+    assert count(None, "hello world") == 2
+
+    # Streaming / step-level case: 21 completion tokens over 2.2s total, 0.2s TTFT -> 20 tokens in 2.0s = 10.0 decode tok/s
+    stream_metrics = build(15, 21, started_at=100.0, first_token_at=100.2, finished_at=102.2, peak_vram_mb=2048)
+    assert stream_metrics["usage"] == {"prompt_tokens": 15, "completion_tokens": 21, "total_tokens": 36}
+    timings = stream_metrics["timings"]
+    assert timings["ttft_ms"] == 200.0
+    assert timings["decode_ms"] == 2000.0
+    assert timings["total_ms"] == 2200.0
+    assert timings["decode_tokens_per_second"] == 10.0
+    assert timings["inter_token_latency_ms"] == 100.0
+    assert timings["tokens_per_second"] == pytest.approx(9.55, abs=0.05)
+    assert timings["peak_vram_mb"] == 2048
+
+    # Non-streaming case: no first_token_at
+    sync_metrics = build(10, 40, started_at=10.0, first_token_at=None, finished_at=12.0, peak_vram_mb=None)
+    assert sync_metrics["timings"]["ttft_ms"] is None
+    assert sync_metrics["timings"]["tokens_per_second"] == 20.0
+    assert sync_metrics["timings"]["decode_tokens_per_second"] == 20.0
+    assert sync_metrics["timings"]["inter_token_latency_ms"] == 50.0

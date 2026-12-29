@@ -31,11 +31,17 @@ from xgpu.compute.models import Server
 from xgpu.config import get_settings
 from xgpu.db import SessionLocal, get_db
 from xgpu.endpoints import service
+from xgpu.endpoints.lifecycle import summarize_endpoint_requests
 from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, EndpointRevision, InferenceEndpoint, RequestStatus
 from xgpu.endpoints.runtimes import format_embeddings_response
 from xgpu.jobs import service as jobs
 from xgpu.jobs.domain import ATTEMPT_ACTIVE
-from xgpu.observability import inference_request_duration_seconds, inference_ttft_seconds
+from xgpu.observability import (
+    inference_request_duration_seconds,
+    inference_tokens_per_second,
+    inference_tokens_total,
+    inference_ttft_seconds,
+)
 from xgpu.web.pagination import Page, PageParams, paginate
 from xgpu.storage.base import Storage
 from xgpu.storage.deps import get_storage
@@ -140,6 +146,24 @@ class ReplicaStatusSchema(BaseModel):
     nodes: list[ReplicaNodeStatusSchema] = Field(default_factory=list)
 
 
+class EndpointMetricsSchema(BaseModel):
+    sample_count: int = 0
+    done_count: int = 0
+    error_count: int = 0
+    error_rate: float = 0.0
+    ttft_p50_ms: float | None = None
+    ttft_p95_ms: float | None = None
+    latency_p50_ms: float | None = None
+    latency_p95_ms: float | None = None
+    avg_tokens_per_second: float | None = None
+    peak_tokens_per_second: float | None = None
+    avg_decode_tokens_per_second: float | None = None
+    avg_inter_token_latency_ms: float | None = None
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+    peak_vram_mb: int | None = None
+
+
 class EndpointSchema(BaseModel):
     id: str
     user_id: int
@@ -157,6 +181,7 @@ class EndpointSchema(BaseModel):
     is_loading: bool = False
     loading_progress: float = 1.0
     open_requests: int
+    metrics: EndpointMetricsSchema = Field(default_factory=EndpointMetricsSchema)
     revisions: list[EndpointRevisionSchema] = Field(default_factory=list)
 
 
@@ -332,6 +357,66 @@ def _present_replicas(db: Session, endpoint: InferenceEndpoint) -> tuple[list[Re
     return statuses, is_loading, round(overall, 4)
 
 
+METRICS_WINDOW = 200
+
+
+def _present_metrics(db: Session, endpoint: InferenceEndpoint) -> EndpointMetricsSchema:
+    recent = (
+        db.query(EndpointRequest)
+        .filter(
+            EndpointRequest.endpoint_id == endpoint.id,
+            EndpointRequest.status.in_([RequestStatus.DONE, RequestStatus.FAILED]),
+        )
+        .order_by(EndpointRequest.created_at.desc())
+        .limit(METRICS_WINDOW)
+        .all()
+    )
+    return EndpointMetricsSchema(**summarize_endpoint_requests(recent))
+
+
+def _extract_usage_and_timings(
+    output: Any,
+    *,
+    elapsed_s: float,
+    ttft_s: float | None = None,
+) -> tuple[dict[str, int] | None, dict[str, Any]]:
+    usage: dict[str, int] | None = None
+    timings: dict[str, Any] = {"total_ms": round(max(0.0, elapsed_s * 1000.0), 2)}
+    if isinstance(output, dict):
+        raw_usage = output.get("usage")
+        if isinstance(raw_usage, dict):
+            p_tok = max(0, int(raw_usage.get("prompt_tokens") or 0))
+            c_tok = max(0, int(raw_usage.get("completion_tokens") or 0))
+            usage = {
+                "prompt_tokens": p_tok,
+                "completion_tokens": c_tok,
+                "total_tokens": max(p_tok + c_tok, int(raw_usage.get("total_tokens") or 0)),
+            }
+        raw_timings = output.get("timings")
+        if isinstance(raw_timings, dict):
+            timings.update({k: v for k, v in raw_timings.items() if v is not None})
+    if ttft_s is not None and timings.get("ttft_ms") is None:
+        timings["ttft_ms"] = round(max(0.0, ttft_s * 1000.0), 2)
+    return usage, timings
+
+
+def _observe_inference_metrics(output: Any, *, elapsed_s: float, observe_ttft: bool = True) -> None:
+    inference_request_duration_seconds.observe(max(0.0, elapsed_s))
+    usage, timings = _extract_usage_and_timings(output, elapsed_s=elapsed_s)
+    if usage:
+        if usage["prompt_tokens"] > 0:
+            inference_tokens_total.labels(kind="prompt").inc(usage["prompt_tokens"])
+        if usage["completion_tokens"] > 0:
+            inference_tokens_total.labels(kind="completion").inc(usage["completion_tokens"])
+    tok_s = timings.get("tokens_per_second")
+    if isinstance(tok_s, (int, float)) and tok_s > 0:
+        inference_tokens_per_second.observe(float(tok_s))
+    if observe_ttft:
+        ttft_ms = timings.get("ttft_ms")
+        if isinstance(ttft_ms, (int, float)) and ttft_ms >= 0:
+            inference_ttft_seconds.observe(float(ttft_ms) / 1000.0)
+
+
 def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
     open_requests = (
         db.query(EndpointRequest)
@@ -359,6 +444,7 @@ def _present(db: Session, endpoint: InferenceEndpoint) -> EndpointSchema:
         is_loading=is_loading,
         loading_progress=loading_progress,
         open_requests=open_requests,
+        metrics=_present_metrics(db, endpoint),
         revisions=[_present_revision(endpoint, r) for r in endpoint.revisions],
     )
 
@@ -548,7 +634,7 @@ def invoke(
         db, request.id, min(data.wait_seconds, get_settings().endpoint_max_wait_seconds)
     )
     if request.status == RequestStatus.DONE:
-        inference_request_duration_seconds.observe(max(0.0, time.perf_counter() - started_at))
+        _observe_inference_metrics(request.output, elapsed_s=max(0.0, time.perf_counter() - started_at))
     elif request.status in REQUEST_OPEN:
         response.status_code = 202
     return RequestSchema.of(request)
@@ -630,14 +716,23 @@ async def chat_completions(  # noqa: C901, PLR0915
                 if service.cancel_request(cancel_db, request_id, utcnow()):
                     cancel_db.commit()
 
-        def _sse_data(delta: dict, finish_reason: str | None = None) -> str:
-            evt = {
+        def _sse_data(
+            delta: dict,
+            finish_reason: str | None = None,
+            usage: dict[str, int] | None = None,
+            timings: dict[str, Any] | None = None,
+        ) -> str:
+            evt: dict[str, Any] = {
                 "id": request_id,
                 "object": "chat.completion.chunk",
                 "model": data.model,
                 "revision_id": revision_id,
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
             }
+            if usage is not None:
+                evt["usage"] = usage
+            if timings is not None:
+                evt["timings"] = timings
             return f"data: {json.dumps(evt)}\n\n"
 
         def _poll_request():
@@ -647,13 +742,21 @@ async def chat_completions(  # noqa: C901, PLR0915
                     return None
                 return list(row.stream_chunks or []), row.status, row.output, row.error
 
-        def _terminal_frames(status: RequestStatus, sent: int, output: Any, err: str | None) -> list[str] | None:
+        def _terminal_frames(
+            status: RequestStatus, state: dict, output: Any, err: str | None
+        ) -> list[str] | None:
             if status == RequestStatus.DONE:
                 frames: list[str] = []
-                if sent == 0 and isinstance(output, dict) and output.get("text"):
+                if state["sent"] == 0 and isinstance(output, dict) and output.get("text"):
                     frames.append(_sse_data({"content": str(output["text"])}))
-                inference_request_duration_seconds.observe(max(0.0, time.perf_counter() - started_at))
-                frames.extend([_sse_data({}, finish_reason="stop"), "data: [DONE]\n\n"])
+                elapsed_s = max(0.0, time.perf_counter() - started_at)
+                _observe_inference_metrics(output, elapsed_s=elapsed_s, observe_ttft=not state["ttft"])
+                usage, timings = _extract_usage_and_timings(
+                    output, elapsed_s=elapsed_s, ttft_s=state.get("ttft_s")
+                )
+                frames.extend(
+                    [_sse_data({}, finish_reason="stop", usage=usage, timings=timings), "data: [DONE]\n\n"]
+                )
                 return frames
             if status == RequestStatus.FAILED:
                 return [
@@ -666,8 +769,10 @@ async def chat_completions(  # noqa: C901, PLR0915
             if state["sent"] >= len(chunks):
                 return []
             if not state["ttft"]:
-                inference_ttft_seconds.observe(max(0.0, time.perf_counter() - started_at))
+                ttft_s = max(0.0, time.perf_counter() - started_at)
+                inference_ttft_seconds.observe(ttft_s)
                 state["ttft"] = True
+                state["ttft_s"] = ttft_s
             new_chunks = chunks[state["sent"] :]
             state["sent"] += len(new_chunks)
             return [_sse_data({"content": tok}) for tok in new_chunks]
@@ -679,7 +784,7 @@ async def chat_completions(  # noqa: C901, PLR0915
             chunks, status, output, err = polled
             frames = _drain_chunks(chunks, state)
             got_new = bool(frames)
-            terminal = _terminal_frames(status, state["sent"], output, err)
+            terminal = _terminal_frames(status, state, output, err)
             if terminal is not None:
                 return frames + terminal, True, got_new
             if not got_new and time.monotonic() >= min(idle_deadline, hard_deadline):
@@ -735,9 +840,11 @@ async def chat_completions(  # noqa: C901, PLR0915
         return {"id": done_req.id, "status": done_req.status.value, "revision_id": revision_id}
     if done_req.status == RequestStatus.FAILED:
         raise HTTPException(status_code=502, detail=done_req.error or "Inference failed")
-    inference_request_duration_seconds.observe(max(0.0, time.perf_counter() - started_at))
+    elapsed_s = max(0.0, time.perf_counter() - started_at)
+    _observe_inference_metrics(done_req.output, elapsed_s=elapsed_s)
+    usage, timings = _extract_usage_and_timings(done_req.output, elapsed_s=elapsed_s)
     text = (done_req.output or {}).get("text", "") if isinstance(done_req.output, dict) else str(done_req.output)
-    return {
+    payload: dict[str, Any] = {
         "id": done_req.id,
         "object": "chat.completion",
         "model": data.model,
@@ -749,7 +856,11 @@ async def chat_completions(  # noqa: C901, PLR0915
                 "finish_reason": "stop",
             }
         ],
+        "timings": timings,
     }
+    if usage is not None:
+        payload["usage"] = usage
+    return payload
 
 
 @router.post("/v1/embeddings")
