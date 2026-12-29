@@ -1426,10 +1426,10 @@ async def openai_images_generations(
     items: list[dict[str, Any]] = []
     for key in img_keys[: data.n]:
         if data.response_format == "b64_json":
-            b64 = base64.b64encode(storage.get(key)).decode("ascii")
+            b64 = base64.b64encode(storage.read(key, 16 * 1024 * 1024)).decode("ascii")
             items.append({"b64_json": b64, "revised_prompt": data.prompt})
         else:
-            items.append({"url": storage.presign_download(key), "revised_prompt": data.prompt})
+            items.append({"url": storage.presign_get(key), "revised_prompt": data.prompt})
     return {"created": int(time.time()), "job_id": cur_job.id, "data": items}
 
 

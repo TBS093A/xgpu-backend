@@ -184,3 +184,65 @@ def test_openai_audio_transcriptions_and_images_routes(client, api, storage):
         json={"model": diff["name"], "prompt": "a glowing neon gpu", "n": 1, "size": "512x512", "wait_seconds": 0},
     )
     assert img_q.status_code == 202 and img_q.json()["job_id"], img_q.text
+
+    # Multipart audio transcription upload & 404 unknown diffusion model
+    mp = client.post(
+        "/v1/audio/transcriptions",
+        headers=alice,
+        data={"model": ep["name"], "language": "en"},
+        files={"file": ("clip.wav", b"RIFF0000WAVE", "audio/wav")},
+    )
+    assert mp.status_code in (200, 202), mp.text
+    missing_img = client.post(
+        "/v1/images/generations",
+        headers=alice,
+        json={"model": "nonexistent-diffusion", "prompt": "test", "wait_seconds": 0},
+    )
+    assert missing_img.status_code == 404
+
+
+def test_optimizer_and_arena_additional_branches(client, api, storage, monkeypatch):
+    bob = api.user("bob_opt_full")
+    # Homogeneous pair (2x 8 GB) -> Tensor Parallelism for 12B model, CPU offload for 70B model
+    api.server(bob, name="gpu-h1", gpu_memory_mb=8192, capabilities=("inference-server",))
+    api.server(bob, name="gpu-h2", gpu_memory_mb=8192, capabilities=("inference-server",))
+
+    m_tp = client.post("/ai/models", headers=bob, json={"name": "Qwen2.5-14B-Q4_K_M.gguf", "architecture": "LLM", "task": "text-generation"}).json()
+    p_tp = client.post("/endpoints/optimize-plan", headers=bob, json={"ai_model_id": m_tp["id"]}).json()
+    assert p_tp["fit_status"] == "multi_host_sharded" and p_tp["recommended_params"]["sharding_strategy"] == "tensor"
+
+    m_huge = client.post("/ai/models", headers=bob, json={"name": "Llama-70B-Q4_K_M.gguf", "architecture": "LLM", "task": "text-generation"}).json()
+    p_huge = client.post("/endpoints/optimize-plan", headers=bob, json={"ai_model_id": m_huge["id"]}).json()
+    assert p_huge["fit_status"] == "cpu_offload" and p_huge["warnings"]
+
+    m_sf = client.post("/ai/models", headers=bob, json={"name": "Mistral-7B-Instruct", "architecture": "LLM", "task": "text-generation"}).json()
+    p_sf = client.post("/endpoints/optimize-plan", headers=bob, json={"ai_model_id": m_sf["id"]}).json()
+    assert p_sf["recommended_params"]["runtime"] == "simple-transformers" and p_sf["recommended_params"]["quantization"] == "4bit"
+
+    m_emb = client.post("/ai/models", headers=bob, json={"name": "bge-small", "architecture": "EMBEDDING", "task": "feature-extraction"}).json()
+    p_emb = client.post("/endpoints/optimize-plan", headers=bob, json={"ai_model_id": m_emb["id"]}).json()
+    assert p_emb["recommended_params"]["task"] == "embeddings"
+
+    # Deterministic failure checks + non-JSON judge fallback + dataset JSONL loading
+    fail_det = evaluate_deterministic_checks(
+        "bad forbidden text",
+        {"must_contain": ["expected"], "must_not_contain": ["forbidden"], "regex": r"\d+", "json_valid": True, "min_chars": 100, "max_chars": 5},
+    )
+    assert fail_det["passed"] is False and len(fail_det["failures"]) == 6
+    fb = parse_judge_verdict("Great answer overall: 8/10")
+    assert fb["overall"] == 8.0 and fb["parsed_json"] is False
+
+    ds = api.dataset(bob, {"prompts.jsonl": b'{"prompt": "What is 2+2?", "must_contain": ["4"]}\n', "extra.txt": b"Name a GPU brand.\n"}, name="arena-ds")
+    ep1 = client.post("/endpoints", headers=bob, json={"name": "ep-1", "min_replicas": 0, "max_replicas": 1, "params": {"ai_model_id": m_emb["id"], "task": "text-generation", "runtime": "llama-cpp", "device": "CPU"}}).json()
+    ep2 = client.post("/endpoints", headers=bob, json={"name": "ep-2", "min_replicas": 0, "max_replicas": 1, "params": {"ai_model_id": m_emb["id"], "task": "text-generation", "runtime": "llama-cpp", "device": "CPU"}}).json()
+    monkeypatch.setattr(
+        "xgpu.experiments.arena._invoke_endpoint_sync",
+        lambda _db, ep, _p, **_kw: {"status": "DONE", "text": "4 NVIDIA" if ep.id == ep1["id"] else "wrong", "error": None, "latency_ms": 50.0, "ttft_ms": 10.0, "decode_tok_s": 120.0},
+    )
+    rpc = client.post(
+        "/mcp",
+        headers=bob,
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "experiments.run_eval_arena", "arguments": {"name": "DS Arena", "candidate_endpoint_ids": [ep1["id"], ep2["id"]], "dataset_id": ds["id"]}}},
+    )
+    assert rpc.status_code == 200 and not rpc.json()["result"].get("isError"), rpc.text
+    assert rpc.json()["result"]["structuredContent"]["prompts_count"] == 2

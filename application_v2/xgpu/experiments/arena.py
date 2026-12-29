@@ -222,7 +222,7 @@ def _load_prompts_from_dataset(storage: Storage, dataset: Dataset, max_prompts: 
     for key in sorted(storage.list(dataset.path)):
         if not key.lower().endswith((".jsonl", ".txt", ".json")):
             continue
-        raw = storage.get(key).decode("utf-8", errors="replace")
+        raw = storage.read(key, 2 * 1024 * 1024).decode("utf-8", errors="replace")
         prompts.extend(_parse_dataset_file_prompts(key, raw))
         if len(prompts) >= max_prompts:
             return prompts[:max_prompts]
