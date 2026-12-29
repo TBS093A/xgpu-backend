@@ -3,6 +3,7 @@ import uuid
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Column,
     DateTime,
     Enum,
@@ -63,6 +64,12 @@ class InferenceEndpoint(Base):
     )
     requests = relationship(
         "EndpointRequest",
+        back_populates="endpoint",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    api_keys = relationship(
+        "EndpointApiKey",
         back_populates="endpoint",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -129,4 +136,36 @@ class EndpointRequest(Base):
     )
 
     endpoint = relationship("InferenceEndpoint", back_populates="requests")
+
+
+class EndpointApiKey(Base):
+    """Scoped API key bound strictly to one InferenceEndpoint for OpenAI-compatible clients.
+
+    Stores only the SHA-256 hash at rest; the raw secret (``xgpu_ep_...``) is returned once on
+    creation or rotation. Grants strictly ``inference:invoke`` on its own endpoint.
+    """
+
+    __tablename__ = "endpoint_api_keys"
+    id = Column(String(36), primary_key=True, default=lambda: f"epk-{uuid.uuid4().hex[:12]}")
+    endpoint_id = Column(
+        String(36),
+        ForeignKey("inference_endpoints.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    name = Column(String(128), nullable=False)
+    key_prefix = Column(String(20), nullable=False)
+    key_hash = Column(String(64), unique=True, index=True, nullable=False)
+    scopes = Column(JSON, nullable=False, default=lambda: ["inference:invoke"])
+    rpm_limit = Column(Integer, nullable=True)
+    request_count = Column(BigInteger, nullable=False, default=0)
+    last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+    revoked_at = Column(DateTime, nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    endpoint = relationship("InferenceEndpoint", back_populates="api_keys")
 

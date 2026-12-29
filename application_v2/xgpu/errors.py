@@ -54,6 +54,12 @@ class BudgetExceededError(DomainError):
     status_code = 402
 
 
+class StorageQuotaExceededError(DomainError):
+    """Storage hard quota for the project, organization, or cluster has been exceeded."""
+
+    status_code = 507
+
+
 class UnavailableError(DomainError):
     """A dependency the request needs is degraded; retrying later may work."""
 

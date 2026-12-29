@@ -47,6 +47,8 @@ router = APIRouter(tags=["tenancy"])
 class OrgCreateSchema(BaseModel):
     slug: str = Field(min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     name: str = Field(min_length=1, max_length=200)
+    storage_soft_quota_bytes: int | None = Field(default=None, ge=0)
+    storage_hard_quota_bytes: int | None = Field(default=None, ge=0)
 
 
 class OrgResponseSchema(BaseModel):
@@ -54,9 +56,16 @@ class OrgResponseSchema(BaseModel):
     slug: str
     name: str
     owner_id: int | None
+    storage_soft_quota_bytes: int | None = None
+    storage_hard_quota_bytes: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class StorageQuotaUpdateSchema(BaseModel):
+    storage_soft_quota_bytes: int | None = Field(default=None, ge=0)
+    storage_hard_quota_bytes: int | None = Field(default=None, ge=0)
 
 
 class ProjectCreateSchema(BaseModel):
@@ -66,6 +75,8 @@ class ProjectCreateSchema(BaseModel):
     group_id: int | None = None
     max_priority: int | None = Field(default=None, ge=-100, le=100)
     max_guest_tasks: int | None = Field(default=None, ge=0)
+    storage_soft_quota_bytes: int | None = Field(default=None, ge=0)
+    storage_hard_quota_bytes: int | None = Field(default=None, ge=0)
 
 
 class ProjectGroupSchema(BaseModel):
@@ -82,6 +93,8 @@ class ProjectResponseSchema(BaseModel):
     owner_id: int | None = None
     max_priority: int | None = None
     max_guest_tasks: int | None = None
+    storage_soft_quota_bytes: int | None = None
+    storage_hard_quota_bytes: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -185,7 +198,13 @@ def create_organization(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    org = Organization(slug=data.slug, name=data.name, owner_id=current_user.id)
+    org = Organization(
+        slug=data.slug,
+        name=data.name,
+        owner_id=current_user.id,
+        storage_soft_quota_bytes=data.storage_soft_quota_bytes,
+        storage_hard_quota_bytes=data.storage_hard_quota_bytes,
+    )
     db.add(org)
     try:
         db.commit()
@@ -218,6 +237,31 @@ def get_organization_overview(
     return organization_overview(db, current_user, org)
 
 
+def _validate_quota_pair(soft: int | None, hard: int | None) -> None:
+    if soft is not None and hard is not None and soft > hard:
+        raise HTTPException(
+            status_code=422,
+            detail="storage_soft_quota_bytes must be <= storage_hard_quota_bytes",
+        )
+
+
+@router.patch("/organizations/{org_id}/quota", response_model=OrgResponseSchema)
+def update_organization_storage_quota(
+    org_id: int,
+    data: StorageQuotaUpdateSchema,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Set or clear soft/hard storage quotas for an organization."""
+    org = require_organization_manager(db, current_user, org_id)
+    _validate_quota_pair(data.storage_soft_quota_bytes, data.storage_hard_quota_bytes)
+    org.storage_soft_quota_bytes = data.storage_soft_quota_bytes
+    org.storage_hard_quota_bytes = data.storage_hard_quota_bytes
+    db.commit()
+    db.refresh(org)
+    return OrgResponseSchema.model_validate(org)
+
+
 # --- Projects & Memberships ----------------------------------------------------------------------
 
 
@@ -238,6 +282,8 @@ def create_project(
         owner_id=current_user.id,
         max_priority=data.max_priority,
         max_guest_tasks=data.max_guest_tasks,
+        storage_soft_quota_bytes=data.storage_soft_quota_bytes,
+        storage_hard_quota_bytes=data.storage_hard_quota_bytes,
     )
     db.add(project)
     try:
@@ -276,6 +322,23 @@ def get_project(
     project = _load_project(db, project_id)
     if not can_read_project(db, principal, project_id):
         raise HTTPException(status_code=403, detail="Not enough permissions")
+    return ProjectResponseSchema.model_validate(project)
+
+
+@router.patch("/projects/{project_id}/quota", response_model=ProjectResponseSchema)
+def update_project_storage_quota(
+    project_id: int,
+    data: StorageQuotaUpdateSchema,
+    principal: Principal = Depends(require_principal("projects:manage")),
+    db: Session = Depends(get_db),
+):
+    """Set or clear soft/hard storage quotas for a project."""
+    project = _require_project_manager(db, principal, project_id)
+    _validate_quota_pair(data.storage_soft_quota_bytes, data.storage_hard_quota_bytes)
+    project.storage_soft_quota_bytes = data.storage_soft_quota_bytes
+    project.storage_hard_quota_bytes = data.storage_hard_quota_bytes
+    db.commit()
+    db.refresh(project)
     return ProjectResponseSchema.model_validate(project)
 
 

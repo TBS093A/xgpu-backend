@@ -142,6 +142,7 @@ def _auto_register_version(db, job, model: AiModel, params: ModelQuantizeParams,
 class ModelQuantize(AiModelWorkload):
     name = "model-quantize"
     params_model = ModelQuantizeParams
+    chains_from = {"lora-finetune": {"ai_model_id": "ai_model_id"}}
     description = (
         "Quantize an AI model into a high-speed GGUF artifact (Q4_K_M, Q5_K_M, Q8_0, IQ4_XS) using "
         "llama-quantize, publish a new AI model, and optionally auto-register it in Model Registry."

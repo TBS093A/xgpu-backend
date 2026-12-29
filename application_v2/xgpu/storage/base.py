@@ -7,7 +7,7 @@ The storage credentials stay on the server; clients only ever receive signed URL
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
 from xgpu.clock import utcnow
@@ -37,6 +37,12 @@ class Storage(Protocol):
 
     def delete_prefix(self, prefix: str) -> None:
         """Remove every object under ``prefix``."""
+
+    def delete_keys(self, keys: list[str]) -> int:
+        """Remove the given exact object keys and return how many were deleted."""
+
+    def last_modified(self, prefix: str) -> dict[str, datetime]:
+        """Last-modified UTC naive timestamp per object under ``prefix``."""
 
     def read(self, key: str, max_bytes: int) -> bytes:
         """Content of one small object; raises when it is missing or larger than ``max_bytes``."""
@@ -75,16 +81,18 @@ class FakeStorage:
         self.objects: set[str] = set()
         self.contents: dict[str, bytes] = {}
         self.versions: dict[str, int] = {}
+        self.modified_at: dict[str, datetime] = {}
         self._capacity_bytes = capacity_bytes
 
     def ensure_bucket(self) -> None:
         pass
 
-    def put(self, key: str, data: bytes = b"") -> None:
+    def put(self, key: str, data: bytes = b"", *, modified_at: datetime | None = None) -> None:
         """Simulate a client upload."""
         self.objects.add(key)
         self.contents[key] = data
         self.versions[key] = self.versions.get(key, 0) + 1
+        self.modified_at[key] = modified_at or utcnow()
 
     def put_bytes(self, key: str, data: bytes) -> str | None:
         self.put(key, data)
@@ -136,6 +144,20 @@ class FakeStorage:
             if key.startswith(prefix):
                 self.objects.discard(key)
                 self.contents.pop(key, None)
+                self.modified_at.pop(key, None)
+
+    def delete_keys(self, keys: list[str]) -> int:
+        removed = 0
+        for key in keys:
+            if key in self.objects:
+                self.objects.discard(key)
+                self.contents.pop(key, None)
+                self.modified_at.pop(key, None)
+                removed += 1
+        return removed
+
+    def last_modified(self, prefix: str) -> dict[str, datetime]:
+        return {key: self.modified_at.get(key, utcnow()) for key in self.list(prefix)}
 
     def ping(self) -> None:
         return None
@@ -290,6 +312,34 @@ class MinioStorage:
         errors = self._client.remove_objects(self._bucket, [DeleteObject(key) for key in self.list(prefix)])
         for error in errors:  # remove_objects is lazy: iterating performs the deletion
             raise RuntimeError(f"Could not delete {error.name}: {error.message}")
+
+    def delete_keys(self, keys: list[str]) -> int:
+        from minio.deleteobjects import DeleteObject
+
+        unique = list(dict.fromkeys(k for k in keys if k))
+        if not unique:
+            return 0
+        removed = 0
+        for i in range(0, len(unique), 500):
+            batch = unique[i : i + 500]
+            errors = list(self._client.remove_objects(self._bucket, [DeleteObject(key) for key in batch]))
+            if errors:
+                err = errors[0]
+                raise RuntimeError(f"Could not delete {err.name}: {err.message}")
+            removed += len(batch)
+        return removed
+
+    def last_modified(self, prefix: str) -> dict[str, datetime]:
+        objects = self._client.list_objects(self._bucket, prefix=prefix, recursive=True)
+        out: dict[str, datetime] = {}
+        for obj in objects:
+            ts = getattr(obj, "last_modified", None)
+            if ts is None:
+                continue
+            if ts.tzinfo is not None:
+                ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+            out[obj.object_name] = ts
+        return out
 
     def ping(self) -> None:
         if not self._client.bucket_exists(self._bucket):

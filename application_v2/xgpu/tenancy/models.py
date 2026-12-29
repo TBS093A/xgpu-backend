@@ -6,6 +6,7 @@ import enum
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -105,6 +106,8 @@ class Organization(Base):
     slug = Column(String(128), unique=True, index=True, nullable=False)
     name = Column(String(200), nullable=False)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    storage_soft_quota_bytes = Column(BigInteger, nullable=True)
+    storage_hard_quota_bytes = Column(BigInteger, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -129,6 +132,8 @@ class Project(Base):
     # Optional project-level quota overrides inherited by project jobs
     max_priority = Column(Integer, nullable=True)
     max_guest_tasks = Column(Integer, nullable=True)
+    storage_soft_quota_bytes = Column(BigInteger, nullable=True)
+    storage_hard_quota_bytes = Column(BigInteger, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 

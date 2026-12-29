@@ -277,8 +277,72 @@ class StorageCapacitySchema(BaseModel):
     source: str
 
 
+class StorageQuotaStatusSchema(BaseModel):
+    scope: str = "none"
+    soft_limit_bytes: int | None = None
+    hard_limit_bytes: int | None = None
+    used_bytes: int = 0
+    soft_percent: float | None = None
+    hard_percent: float | None = None
+    soft_exceeded: bool = False
+    hard_exceeded: bool = False
+
+
+class StorageAlertSchema(BaseModel):
+    level: str = "ok"
+    warning_threshold_percent: float = 75.0
+    critical_threshold_percent: float = 85.0
+    reasons: list[str] = Field(default_factory=list)
+
+
 class StorageStatsResponseSchema(BaseModel):
     sections: dict[str, StorageSectionStatsSchema]
     total_catalog_bytes: int
     bucket_used_bytes: int
     capacity: StorageCapacitySchema | None = None
+    quota: StorageQuotaStatusSchema = Field(default_factory=StorageQuotaStatusSchema)
+    alert: StorageAlertSchema = Field(default_factory=StorageAlertSchema)
+    reclaimable_bytes: int = 0
+    reclaimable_count: int = 0
+
+
+class CleanupCategorySchema(BaseModel):
+    category: str
+    label: str
+    count: int
+    size_bytes: int
+    sample_keys: list[str] = Field(default_factory=list)
+
+
+class CleanupSampleSchema(BaseModel):
+    key: str
+    size_bytes: int
+    category: str
+    last_modified: str | None = None
+
+
+class StorageCleanupPreviewSchema(BaseModel):
+    scope: str
+    min_age_hours: float
+    include_failed_jobs: bool
+    total_count: int
+    total_bytes: int
+    categories: list[CleanupCategorySchema]
+    samples: list[CleanupSampleSchema]
+
+
+class StorageCleanupRequestSchema(BaseModel):
+    min_age_hours: float = Field(default=24.0, ge=0.0, le=8760.0)
+    include_failed_jobs: bool = True
+    categories: list[str] | None = Field(default=None, description="Subset of stale categories to clean")
+    dry_run: bool = False
+
+
+class StorageCleanupResultSchema(BaseModel):
+    dry_run: bool
+    deleted_count: int
+    reclaimed_bytes: int
+    candidate_count: int
+    candidate_bytes: int
+    categories: list[CleanupCategorySchema]
+    samples: list[CleanupSampleSchema]
