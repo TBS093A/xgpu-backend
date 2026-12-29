@@ -201,7 +201,7 @@ def handle_list_pools(db: Session, principal: Principal, _storage: Storage, _hf:
     rows = (
         all_pools
         if principal.is_admin
-        else [p for p in all_pools if principal.user is not None and can_use_pool(db, principal.user, p)]
+        else [p for p in all_pools if principal.user is not None and can_use_pool(p, principal.user)]
     )
     return {
         "pools": [
