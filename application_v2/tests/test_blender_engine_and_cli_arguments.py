@@ -49,3 +49,15 @@ def test_blender_engine_selection_and_cli_argument_ordering() -> None:
     assert "'OPTIX', 'CUDA', 'HIP'" in expr
     assert "s.cycles.samples = 32" in expr
     assert BlenderRender().requirements(BlenderRenderParams(model_id=1, device="AUTO")).gpu is True
+    # Any --python-expr must pass --python-exit-code 1 so script exceptions fail the task
+    assert auto_cmd[auto_cmd.index("--python-exit-code") + 1] == "1"
+    assert auto_cmd.index("--python-exit-code") < auto_cmd.index("--python-expr")
+    assert s_cmd[s_cmd.index("--python-exit-code") + 1] == "1"
+    # Synthetic script handles both Blender 4.x (scene.node_tree) and Blender 5.x (compositing_node_group)
+    from pathlib import Path
+
+    synth_src = (
+        Path(__file__).resolve().parents[1] / "xgpu" / "workloads" / "blender_scripts" / "synthetic.py"
+    ).read_text()
+    assert "compositing_node_group" in synth_src
+    assert "file_output_items" in synth_src

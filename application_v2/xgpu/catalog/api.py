@@ -223,9 +223,19 @@ def get_render(
     db: Session = Depends(get_db),
     storage: Storage = Depends(get_storage),
 ):
+    from xgpu.workloads.outputs import read_published_manifest_by_ids
+
     render = load_readable(db, principal, RENDERS, render_id)
     data = ThreeDRenderResponseSchema.model_validate(render)
-    data.files = _files(storage, render.storage_prefix)
+    manifest = read_published_manifest_by_ids(storage, render.user_id, render.job_id) if render.job_id else None
+    if manifest and manifest.get("files"):
+        data.files = [
+            StoredFile(key=entry["key"], url=storage.presign_get(entry["key"]))
+            for entry in manifest["files"]
+            if entry.get("key")
+        ]
+    else:
+        data.files = _files(storage, render.storage_prefix)
     return data
 
 
