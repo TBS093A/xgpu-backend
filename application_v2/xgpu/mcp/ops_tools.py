@@ -281,3 +281,38 @@ def handle_revoke_endpoint_key(db: Session, principal: Principal, _storage: Stor
 def handle_list_endpoints_openai(db: Session, principal: Principal, _storage: Storage, _hf: Any, _args: dict[str, Any], _pid: int | None) -> dict[str, Any]:
     eps = visible(db, principal, ENDPOINTS).order_by(InferenceEndpoint.created_at.desc()).all()
     return {"models": [{"id": ep.name, "endpoint_id": ep.id, "runtime": (ep.params or {}).get("runtime")} for ep in eps]}
+
+
+def handle_optimize_endpoint_plan(db: Session, principal: Principal, storage: Storage, _hf: Any, args: dict[str, Any], _pid: int | None) -> dict[str, Any]:
+    from xgpu.endpoints.optimizer import build_optimization_plan
+
+    return build_optimization_plan(
+        db,
+        principal,
+        storage,
+        ai_model_id=int(args["ai_model_id"]),
+        pool_id=int(args["pool_id"]) if args.get("pool_id") is not None else None,
+        target_context_length=int(args.get("target_context_length") or 4096),
+        prefer_throughput=bool(args.get("prefer_throughput", True)),
+    )
+
+
+def handle_run_eval_arena(db: Session, principal: Principal, storage: Storage, _hf: Any, args: dict[str, Any], project_id: int | None) -> dict[str, Any]:
+    from xgpu.experiments.arena import run_eval_arena
+
+    return run_eval_arena(
+        db,
+        principal,
+        storage,
+        name=str(args.get("name") or "MCP Eval Arena"),
+        candidate_endpoint_ids=list(args["candidate_endpoint_ids"]),
+        prompts=args.get("prompts"),
+        dataset_id=int(args["dataset_id"]) if args.get("dataset_id") is not None else None,
+        judge_endpoint_id=args.get("judge_endpoint_id"),
+        rubric=str(args.get("rubric") or "general"),
+        custom_rubric=args.get("custom_rubric"),
+        project_id=int(args["project_id"]) if args.get("project_id") is not None else project_id,
+        max_tokens=int(args.get("max_tokens") or 256),
+        temperature=float(args.get("temperature") or 0.2),
+        save_to_experiment=bool(args.get("save_to_experiment", True)),
+    )

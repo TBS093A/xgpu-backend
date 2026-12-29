@@ -3200,6 +3200,120 @@
     "title": "EntrySchema",
     "type": "object"
    },
+   "EvalArenaRunIn": {
+    "properties": {
+     "candidate_endpoint_ids": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 6,
+      "minItems": 2,
+      "title": "Candidate Endpoint Ids",
+      "type": "array"
+     },
+     "custom_rubric": {
+      "anyOf": [
+       {
+        "maxLength": 2000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom Rubric"
+     },
+     "dataset_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dataset Id"
+     },
+     "judge_endpoint_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Judge Endpoint Id"
+     },
+     "max_tokens": {
+      "default": 256,
+      "maximum": 4096.0,
+      "minimum": 16.0,
+      "title": "Max Tokens",
+      "type": "integer"
+     },
+     "name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
+     },
+     "prompts": {
+      "anyOf": [
+       {
+        "items": {},
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prompts"
+     },
+     "rubric": {
+      "default": "general",
+      "maxLength": 32,
+      "title": "Rubric",
+      "type": "string"
+     },
+     "save_to_experiment": {
+      "default": true,
+      "title": "Save To Experiment",
+      "type": "boolean"
+     },
+     "temperature": {
+      "default": 0.2,
+      "maximum": 2.0,
+      "minimum": 0.0,
+      "title": "Temperature",
+      "type": "number"
+     },
+     "timeout_seconds": {
+      "default": 120.0,
+      "maximum": 300.0,
+      "minimum": 5.0,
+      "title": "Timeout Seconds",
+      "type": "number"
+     }
+    },
+    "required": [
+     "name",
+     "candidate_endpoint_ids"
+    ],
+    "title": "EvalArenaRunIn",
+    "type": "object"
+   },
    "ExperimentCreateIn": {
     "properties": {
      "description": {
@@ -4465,6 +4579,86 @@
      "items"
     ],
     "title": "HuggingFaceSearchResponseSchema",
+    "type": "object"
+   },
+   "ImageGenerationOpenAiSchema": {
+    "properties": {
+     "guidance_scale": {
+      "anyOf": [
+       {
+        "maximum": 30.0,
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Guidance Scale"
+     },
+     "model": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Model",
+      "type": "string"
+     },
+     "n": {
+      "default": 1,
+      "maximum": 8.0,
+      "minimum": 1.0,
+      "title": "N",
+      "type": "integer"
+     },
+     "prompt": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Prompt",
+      "type": "string"
+     },
+     "response_format": {
+      "default": "url",
+      "description": "url | b64_json",
+      "title": "Response Format",
+      "type": "string"
+     },
+     "seed": {
+      "default": 0,
+      "maximum": 2147483647.0,
+      "minimum": 0.0,
+      "title": "Seed",
+      "type": "integer"
+     },
+     "size": {
+      "default": "512x512",
+      "title": "Size",
+      "type": "string"
+     },
+     "steps": {
+      "anyOf": [
+       {
+        "maximum": 100.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Steps"
+     },
+     "wait_seconds": {
+      "default": 120.0,
+      "maximum": 300.0,
+      "minimum": 0.0,
+      "title": "Wait Seconds",
+      "type": "number"
+     }
+    },
+    "required": [
+     "model",
+     "prompt"
+    ],
+    "title": "ImageGenerationOpenAiSchema",
     "type": "object"
    },
    "InvokeSchema": {
@@ -6229,6 +6423,42 @@
      "operation_name"
     ],
     "title": "OperationSubmitSchema",
+    "type": "object"
+   },
+   "OptimizePlanRequestSchema": {
+    "properties": {
+     "ai_model_id": {
+      "title": "Ai Model Id",
+      "type": "integer"
+     },
+     "pool_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pool Id"
+     },
+     "prefer_throughput": {
+      "default": true,
+      "title": "Prefer Throughput",
+      "type": "boolean"
+     },
+     "target_context_length": {
+      "default": 4096,
+      "maximum": 131072.0,
+      "minimum": 512.0,
+      "title": "Target Context Length",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "ai_model_id"
+    ],
+    "title": "OptimizePlanRequestSchema",
     "type": "object"
    },
    "OrgCreateSchema": {
@@ -16920,6 +17150,51 @@
     ]
    }
   },
+  "/endpoints/optimize-plan": {
+   "post": {
+    "description": "Auto-Optimizer & GPU Profiler: recommend runtime, quantization, KV-cache, sharding & draft model.",
+    "operationId": "compute_endpoint_optimize_plan_endpoints_optimize_plan_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OptimizePlanRequestSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Compute Endpoint Optimize Plan",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
   "/endpoints/{endpoint_id}": {
    "delete": {
     "description": "Stops the replicas; open requests go with the endpoint.",
@@ -17667,6 +17942,76 @@
     "summary": "Set Traffic Weights",
     "tags": [
      "endpoints"
+    ]
+   }
+  },
+  "/experiments/v1/arena/rubrics": {
+   "get": {
+    "description": "List built-in evaluation rubrics for the Eval Arena (LLM-as-a-Judge).",
+    "operationId": "list_arena_rubrics_experiments_v1_arena_rubrics_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Arena Rubrics",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/experiments/v1/arena/run": {
+   "post": {
+    "description": "Run a side-by-side Eval Arena comparing 2..6 endpoints and auto-logging into Experiments.",
+    "operationId": "execute_eval_arena_experiments_v1_arena_run_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EvalArenaRunIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Execute Eval Arena",
+    "tags": [
+     "experiments"
     ]
    }
   },
@@ -26366,6 +26711,31 @@
     ]
    }
   },
+  "/v1/audio/transcriptions": {
+   "post": {
+    "description": "OpenAI-compatible POST /v1/audio/transcriptions (accepts multipart form file or JSON audio_base64).",
+    "operationId": "openai_audio_transcriptions_v1_audio_transcriptions_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Openai Audio Transcriptions",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
   "/v1/chat/completions": {
    "post": {
     "description": "OpenAI-compatible chat completions with live token-by-token SSE streaming (I02 + I03).",
@@ -26495,6 +26865,51 @@
      }
     ],
     "summary": "Create Embeddings",
+    "tags": [
+     "endpoints"
+    ]
+   }
+  },
+  "/v1/images/generations": {
+   "post": {
+    "description": "OpenAI-compatible POST /v1/images/generations backed by XGPU image-generation GPU jobs.",
+    "operationId": "openai_images_generations_v1_images_generations_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ImageGenerationOpenAiSchema"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Openai Images Generations",
     "tags": [
      "endpoints"
     ]
