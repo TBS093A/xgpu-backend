@@ -199,7 +199,7 @@ def run_storage_cleanup(
 
 # --- 3D models ----------------------------------------------------------------------------------
 
-_BROWSER_3D_EXTENSIONS = frozenset({"glb", "gltf", "obj", "stl", "ply"})
+_BROWSER_3D_EXTENSIONS = frozenset({"glb", "gltf", "obj", "stl", "ply", "splat"})
 
 
 def _three_d_model(model: ThreeDModel, storage: Storage, *, upload: bool = False) -> ThreeDModelResponseSchema:

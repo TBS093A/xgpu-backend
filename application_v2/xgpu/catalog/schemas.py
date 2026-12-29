@@ -51,7 +51,7 @@ class ThreeDModelResponseSchema(BaseModel):
     version: str
     download_url: str | None = None
     upload_url: str | None = None  # presigned PUT, only right after the row is created
-    preview_url: str | None = None  # browser-viewable 3D model URL (native glb/obj/stl/ply or exported preview.glb)
+    preview_url: str | None = None  # browser-viewable 3D model URL (native glb/obj/stl/ply/splat or exported preview.glb)
     preview_extension: str | None = None
 
     model_config = _ORM
