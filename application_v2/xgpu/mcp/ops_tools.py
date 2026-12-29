@@ -222,7 +222,7 @@ def handle_list_experiments(db: Session, principal: Principal, _storage: Storage
     limit = max(1, min(int(args.get("limit") or 30), 100))
     query = db.query(Experiment)
     if not principal.is_admin and principal.user_id is not None:
-        query = query.filter(Experiment.created_by_user_id == principal.user_id)
+        query = query.filter(Experiment.user_id == principal.user_id)
     rows = query.order_by(Experiment.created_at.desc()).limit(limit).all()
     return {
         "experiments": [

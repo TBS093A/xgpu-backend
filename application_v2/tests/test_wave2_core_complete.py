@@ -106,8 +106,15 @@ def test_extended_core_mcp_tools_and_auto_retention(client, api, storage):
     ):
         assert expected in names, f"Missing MCP tool {expected}"
 
-    # Call storage.get_stats and compute.list_pools via MCP JSON-RPC
-    for tool_name in ("storage.get_stats", "compute.list_pools"):
+    # Call all read-only Wave 2 Core MCP tools via JSON-RPC
+    for tool_name in (
+        "storage.get_stats",
+        "storage.preview_cleanup",
+        "jobs.list_jobs",
+        "pipelines.list_pipelines",
+        "compute.list_pools",
+        "experiments.list_experiments",
+    ):
         rpc = client.post(
             "/mcp",
             headers=alice,
