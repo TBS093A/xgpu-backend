@@ -56,16 +56,26 @@ class Storage(Protocol):
     def ping(self) -> None:
         """Verify storage reachability without mutating state."""
 
+    def capacity(self) -> dict[str, int | str] | None:
+        """Return total/used/free bytes of the backing storage when available, else None."""
+
 
 class FakeStorage:
     """In-memory storage for tests and local runs without MinIO (URLs are not reachable)."""
 
-    def __init__(self, base_url: str = "http://storage.invalid", bucket: str = "xgpu") -> None:
+    def __init__(
+        self,
+        base_url: str = "http://storage.invalid",
+        bucket: str = "xgpu",
+        *,
+        capacity_bytes: int | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.bucket = bucket
         self.objects: set[str] = set()
         self.contents: dict[str, bytes] = {}
         self.versions: dict[str, int] = {}
+        self._capacity_bytes = capacity_bytes
 
     def ensure_bucket(self) -> None:
         pass
@@ -130,6 +140,13 @@ class FakeStorage:
     def ping(self) -> None:
         return None
 
+    def capacity(self) -> dict[str, int | str] | None:
+        if self._capacity_bytes is None:
+            return None
+        used = sum(len(data) for data in self.contents.values())
+        free = max(0, self._capacity_bytes - used)
+        return {"total_bytes": self._capacity_bytes, "used_bytes": used, "free_bytes": free, "source": "configured"}
+
 
 class MinioStorage:
     """``endpoint`` is where the backend talks to storage; ``public_endpoint`` (default: the same)
@@ -148,10 +165,17 @@ class MinioStorage:
         public_endpoint: str | None = None,
         public_secure: bool | None = None,
         region: str = "us-east-1",
+        capacity_bytes: int | None = None,
     ) -> None:
         from minio import Minio
 
         public_secure = secure if public_secure is None else public_secure
+        self._endpoint = endpoint
+        self._access_key = access_key
+        self._secret_key = secret_key
+        self._secure = secure
+        self._capacity_bytes = capacity_bytes
+        self._cap_cache: tuple[float, dict[str, int | str] | None] | None = None
         self._client = Minio(endpoint, access_key=access_key, secret_key=secret_key, secure=secure, region=region)
         self._signer = Minio(
             public_endpoint or endpoint,
@@ -271,10 +295,53 @@ class MinioStorage:
         if not self._client.bucket_exists(self._bucket):
             raise RuntimeError(f"Storage bucket {self._bucket!r} does not exist")
 
+    def capacity(self) -> dict[str, int | str] | None:
+        import time
+
+        now = time.monotonic()
+        if self._cap_cache is not None and now - self._cap_cache[0] < 30.0:
+            return self._cap_cache[1]
+        result = self._query_minio_capacity()
+        if result is None and self._capacity_bytes is not None:
+            used = sum(self.sizes("").values())
+            result = {
+                "total_bytes": self._capacity_bytes,
+                "used_bytes": used,
+                "free_bytes": max(0, self._capacity_bytes - used),
+                "source": "configured",
+            }
+        self._cap_cache = (now, result)
+        return result
+
+    def _query_minio_capacity(self) -> dict[str, int | str] | None:
+        import json
+
+        try:
+            from minio import MinioAdmin
+            from minio.credentials import StaticProvider
+
+            admin = MinioAdmin(
+                self._endpoint,
+                StaticProvider(self._access_key, self._secret_key),
+                secure=self._secure,
+            )
+            info = json.loads(admin.info())
+            drives = [d for srv in info.get("servers", []) for d in srv.get("drives", []) if d.get("state") == "ok"]
+            if not drives:
+                return None
+            total = sum(int(d.get("totalspace") or 0) for d in drives)
+            used = sum(int(d.get("usedspace") or 0) for d in drives)
+            free = sum(int(d.get("availspace") or 0) for d in drives)
+            if total <= 0:
+                return None
+            return {"total_bytes": total, "used_bytes": used, "free_bytes": free, "source": "minio"}
+        except Exception:
+            return None
+
 
 def build_storage(settings) -> Storage:
     if settings.storage_backend == "fake" or not settings.minio_url:
-        return FakeStorage(bucket=settings.storage_bucket)
+        return FakeStorage(bucket=settings.storage_bucket, capacity_bytes=settings.storage_capacity_bytes)
     if settings.storage_backend == "minio":
         return MinioStorage(
             settings.minio_url,
@@ -286,5 +353,6 @@ def build_storage(settings) -> Storage:
             public_endpoint=settings.minio_public_url,
             public_secure=settings.minio_public_secure,
             region=settings.minio_region,
+            capacity_bytes=settings.storage_capacity_bytes,
         )
     raise ValueError(f"Unknown XGPU_STORAGE_BACKEND: {settings.storage_backend}")

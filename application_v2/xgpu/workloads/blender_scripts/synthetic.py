@@ -145,6 +145,10 @@ if SEGMENTATION:
         tree = scene.node_tree
         out_type, out_id = "COMPOSITE", "CompositorNodeComposite"
     layers = next((n for n in tree.nodes if n.type == "R_LAYERS"), None) or tree.nodes.new("CompositorNodeRLayers")
+    if hasattr(layers, "scene"):
+        layers.scene = scene
+    if hasattr(layers, "layer"):
+        layers.layer = layer.name
     if not any(n.type == out_type for n in tree.nodes):
         if out_type == "GROUP_OUTPUT" and not any(
             getattr(it, "name", None) == "Image" and getattr(it, "in_out", None) == "OUTPUT"
@@ -154,8 +158,10 @@ if SEGMENTATION:
         tree.links.new(layers.outputs["Image"], tree.nodes.new(out_id).inputs["Image"])
     combine = tree.nodes.new("CompositorNodeCombineColor")
     combine.mode = "RGB"
-    tree.links.new(layers.outputs["IndexOB"], combine.inputs["Red"])
-    tree.links.new(layers.outputs["Depth"], combine.inputs["Green"])
+    index_sock = layers.outputs.get("IndexOB") or layers.outputs["Object Index"]
+    depth_sock = layers.outputs.get("Depth") or layers.outputs["Z"]
+    tree.links.new(index_sock, combine.inputs["Red"])
+    tree.links.new(depth_sock, combine.inputs["Green"])
     passes_out = tree.nodes.new("CompositorNodeOutputFile")
     if hasattr(passes_out.format, "media_type"):
         passes_out.format.media_type = "IMAGE"

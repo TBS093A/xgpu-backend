@@ -623,6 +623,17 @@
       ],
       "title": "Project Id"
      },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
      "upload": {
       "anyOf": [
        {
@@ -5137,6 +5148,29 @@
     "title": "ModelFamilyUpdateIn",
     "type": "object"
    },
+   "ModelPreviewJobSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "string"
+     },
+     "model_id": {
+      "title": "Model Id",
+      "type": "integer"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id",
+     "status",
+     "model_id"
+    ],
+    "title": "ModelPreviewJobSchema",
+    "type": "object"
+   },
    "ModelPromoteIn": {
     "properties": {
      "alias": {
@@ -8122,6 +8156,28 @@
     "title": "SecretRotateSchema",
     "type": "object"
    },
+   "ServerAvailabilityResponseSchema": {
+    "description": "Counts of ONLINE, schedulable workers accessible to the caller, overall and per workload capability.",
+    "properties": {
+     "capabilities": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "title": "Capabilities",
+      "type": "object"
+     },
+     "online_workers": {
+      "title": "Online Workers",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "online_workers",
+     "capabilities"
+    ],
+    "title": "ServerAvailabilityResponseSchema",
+    "type": "object"
+   },
    "ServerCapabilitiesUpdateSchema": {
     "description": "Replace, incrementally modify, or reset a compute node's workload capabilities.",
     "properties": {
@@ -9889,6 +9945,98 @@
     "title": "StepSpec",
     "type": "object"
    },
+   "StorageCapacitySchema": {
+    "properties": {
+     "free_bytes": {
+      "title": "Free Bytes",
+      "type": "integer"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     },
+     "total_bytes": {
+      "title": "Total Bytes",
+      "type": "integer"
+     },
+     "used_bytes": {
+      "title": "Used Bytes",
+      "type": "integer"
+     },
+     "used_percent": {
+      "title": "Used Percent",
+      "type": "number"
+     }
+    },
+    "required": [
+     "total_bytes",
+     "used_bytes",
+     "free_bytes",
+     "used_percent",
+     "source"
+    ],
+    "title": "StorageCapacitySchema",
+    "type": "object"
+   },
+   "StorageSectionStatsSchema": {
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "size_bytes": {
+      "title": "Size Bytes",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "label",
+     "count",
+     "size_bytes"
+    ],
+    "title": "StorageSectionStatsSchema",
+    "type": "object"
+   },
+   "StorageStatsResponseSchema": {
+    "properties": {
+     "bucket_used_bytes": {
+      "title": "Bucket Used Bytes",
+      "type": "integer"
+     },
+     "capacity": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/StorageCapacitySchema"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "sections": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/StorageSectionStatsSchema"
+      },
+      "title": "Sections",
+      "type": "object"
+     },
+     "total_catalog_bytes": {
+      "title": "Total Catalog Bytes",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sections",
+     "total_catalog_bytes",
+     "bucket_used_bytes"
+    ],
+    "title": "StorageStatsResponseSchema",
+    "type": "object"
+   },
    "StoredFile": {
     "properties": {
      "key": {
@@ -10436,6 +10584,28 @@
       "title": "Path",
       "type": "string"
      },
+     "preview_extension": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preview Extension"
+     },
+     "preview_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preview Url"
+     },
      "project_id": {
       "anyOf": [
        {
@@ -10450,6 +10620,17 @@
      "size": {
       "title": "Size",
       "type": "string"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
      },
      "upload_url": {
       "anyOf": [
@@ -10599,6 +10780,17 @@
        }
       ],
       "title": "Project Id"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
      },
      "user_id": {
       "title": "User Id",
@@ -11796,6 +11988,54 @@
      }
     ],
     "summary": "Update Model",
+    "tags": [
+     "catalog"
+    ]
+   }
+  },
+  "/3d/models/{model_id}/preview": {
+   "post": {
+    "description": "Export a .blend 3D model to an interactive browser-viewable preview.glb via a fast Blender worker job.",
+    "operationId": "generate_model_preview_3d_models__model_id__preview_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "model_id",
+      "required": true,
+      "schema": {
+       "title": "Model Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelPreviewJobSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Generate Model Preview",
     "tags": [
      "catalog"
     ]
@@ -21476,6 +21716,33 @@
     ]
    }
   },
+  "/servers/availability": {
+   "get": {
+    "description": "Count ONLINE schedulable workers available to the caller, overall and per workload capability.",
+    "operationId": "get_server_availability_servers_availability_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServerAvailabilityResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Server Availability",
+    "tags": [
+     "servers"
+    ]
+   }
+  },
   "/servers/capabilities/catalog": {
    "get": {
     "description": "List all registered workload capabilities grouped by AI, RENDER, and GENERAL.",
@@ -22405,6 +22672,61 @@
     "summary": "List Server Verifications",
     "tags": [
      "servers"
+    ]
+   }
+  },
+  "/storage/stats": {
+   "get": {
+    "description": "Per-section storage usage (3D models, renders, AI models, datasets) and backing storage disk capacity.",
+    "operationId": "get_storage_stats_storage_stats_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StorageStatsResponseSchema"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Storage Stats",
+    "tags": [
+     "catalog"
     ]
    }
   },

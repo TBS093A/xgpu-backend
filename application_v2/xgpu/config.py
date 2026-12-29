@@ -78,6 +78,11 @@ class Settings:
     storage_bucket: str = field(default_factory=lambda: os.getenv("XGPU_STORAGE_BUCKET", "xgpu"))
     # "minio" (default) or "fake" (tests / local runs without object storage)
     storage_backend: str = field(default_factory=lambda: os.getenv("XGPU_STORAGE_BACKEND", "minio"))
+    storage_capacity_bytes: int | None = field(
+        default_factory=lambda: int(os.getenv("XGPU_STORAGE_CAPACITY_BYTES"))
+        if os.getenv("XGPU_STORAGE_CAPACITY_BYTES")
+        else None
+    )
     presign_seconds: int = field(default_factory=lambda: _int("XGPU_PRESIGN_SECONDS", 6 * 3600))
 
     database_url: str = field(default_factory=_database_url)
