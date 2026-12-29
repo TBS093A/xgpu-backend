@@ -234,3 +234,47 @@ def test_endpoint_metrics_aggregate_tokens_per_second_ttft_and_vram(api):
     assert m["ttft_p50_ms"] == 120.0
     assert m["ttft_p95_ms"] == 200.0
     assert m["peak_vram_mb"] == 2650
+
+
+def test_streaming_done_request_is_enriched_by_final_answer_usage_and_timings(api):
+    alice = api.user("alice")
+    created = endpoint(api, alice, min_replicas=1)
+    api.schedule()
+    node = replica_node(api, alice)
+    api.schedule()
+    (assignment,) = api.heartbeat(node)["assignments"]
+    attempt = assignment["attempt_id"]
+    api.event(node, attempt, status="RUNNING")
+
+    req = invoke(api, alice, created["id"], prompt="Stream me").json()
+    claim(api, node, attempt, limit=4)
+
+    # 1) Agent posts streaming chunks with done=True first (marks DONE with text + tokens)
+    r_chunk = api.client.post(
+        f"/agent/v1/attempts/{attempt}/chunks",
+        json={"request_id": req["id"], "tokens": ["Hello", " world"], "done": True},
+        headers=node["agent"],
+    )
+    assert r_chunk.status_code == 200, r_chunk.text
+
+    # 2) Agent immediately posts final response JSON carrying usage & timings -> must enrich!
+    accepted = answer(
+        api,
+        node,
+        attempt,
+        {
+            "id": req["id"],
+            "output": {
+                "text": "Hello world",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+                "timings": {"ttft_ms": 95.0, "tokens_per_second": 42.5, "decode_tokens_per_second": 46.0, "peak_vram_mb": 2956},
+            },
+        },
+    )
+    assert accepted == [req["id"]]
+
+    final_req = api.client.get(f"/endpoints/{created['id']}/requests/{req['id']}", headers=alice).json()
+    assert final_req["output"]["text"] == "Hello world"
+    assert final_req["output"]["usage"]["completion_tokens"] == 20
+    assert final_req["output"]["timings"]["tokens_per_second"] == 42.5
+    assert final_req["output"]["timings"]["peak_vram_mb"] == 2956
