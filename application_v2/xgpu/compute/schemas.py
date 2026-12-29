@@ -199,6 +199,8 @@ class ServerResponseSchema(BaseModel):
     preferred_subnet: str | None = None
     last_heartbeat_at: datetime | None = None
     agent_version: str | None = None
+    latest_agent_version: str | None = None
+    update_available: bool = False
     agent_runner: str | None = None
     # live: the agent's latest heartbeat sample (cpu_percent, ram_percent, gpus[] with
     # utilization, memory_used, temperature_c) and the attempts the node holds now
@@ -301,9 +303,9 @@ class ServerVerificationRecordSchema(BaseModel):
 
 
 class ServerProvisionCreateSchema(BaseModel):
-    """Request to remotely install/pre-warm a runtime, host tools, pull an image, or verify tools."""
+    """Request to remotely install/pre-warm a runtime, host tools, pull an image, verify tools, or upgrade the agent."""
 
-    kind: Literal["python_runtime", "docker_image", "verify_tools", "install_tools"] = "python_runtime"
+    kind: Literal["python_runtime", "docker_image", "verify_tools", "install_tools", "agent_upgrade"] = "python_runtime"
     preset: Literal["ai-default", "custom"] | None = Field(
         default="ai-default",
         description="For python_runtime: 'ai-default' includes torch + AI_PACKAGES, 'custom' installs only packages",
@@ -313,6 +315,7 @@ class ServerProvisionCreateSchema(BaseModel):
     packages: list[str] = Field(default_factory=list, max_length=64)
     image: str | None = Field(default=None, max_length=300)
     tools: list[str] = Field(default_factory=list, max_length=32)
+    version: str | None = Field(default=None, max_length=64, description="Target xgpu-agent version ('latest' or 'v0.19.0')")
 
 
 class ServerProvisionResponseSchema(BaseModel):

@@ -77,6 +77,16 @@ def _token_cleanup() -> None:
         db.close()
 
 
+def _storage_retention(storage: Storage) -> None:
+    from xgpu.catalog.storage_stats import run_auto_retention_pass
+
+    db = SessionLocal()
+    try:
+        run_auto_retention_pass(db, storage)
+    finally:
+        db.close()
+
+
 async def _ensure_bucket(storage: Storage, tries: int = 60, delay: float = 2.0) -> None:
     for attempt in range(1, tries + 1):
         try:
@@ -160,6 +170,39 @@ def wire_state(
     )
 
 
+def _start_background_loops(settings: Settings, state) -> list[asyncio.Task]:
+    if not settings.background_loops:
+        return []
+    bus_ = state.bus
+    storage_ = state.storage
+    telemetry_store_ = state.telemetry_store
+    tracker = state.loop_tracker
+
+    def relay() -> None:
+        outbox_published.inc(relay_outbox(bus_))
+
+    def schedule() -> None:
+        _scheduler_pass(storage_, telemetry_store_)
+
+    tasks = [
+        asyncio.create_task(_loop("scheduler", settings.scheduler_interval_seconds, schedule, tracker)),
+        asyncio.create_task(_loop("outbox", 0.5, relay, tracker)),
+        asyncio.create_task(_loop("token_cleanup", settings.token_cleanup_interval_seconds, _token_cleanup, tracker)),
+    ]
+    if settings.auto_cleanup_enabled:
+        tasks.append(
+            asyncio.create_task(
+                _loop(
+                    "storage_retention",
+                    settings.auto_cleanup_interval_seconds,
+                    lambda: _storage_retention(storage_),
+                    tracker,
+                )
+            )
+        )
+    return tasks
+
+
 def create_app(  # noqa: PLR0915
     settings: Settings | None = None,
     bus: EventBus | None = None,
@@ -179,29 +222,13 @@ def create_app(  # noqa: PLR0915
             setup_super_admin(db)
         _build_routes(app)
         app.state.startup_done = True
-        loop_tracker = app.state.loop_tracker
         if isinstance(app.state.storage, FakeStorage) and settings.storage_backend != "fake":
             logger.warning("MINIO_URL is not set: presigned URLs are fake, agents cannot transfer files")
         # Storage may come up after the backend (docker-compose, k8s): keep trying in the background.
-        tasks: list[asyncio.Task] = [asyncio.create_task(_ensure_bucket(app.state.storage))]
-        if settings.background_loops:
-            bus_ = app.state.bus
-            storage_ = app.state.storage
-            telemetry_store_ = app.state.telemetry_store
-
-            def relay() -> None:
-                outbox_published.inc(relay_outbox(bus_))
-
-            def schedule() -> None:
-                _scheduler_pass(storage_, telemetry_store_)
-
-            tasks += [
-                asyncio.create_task(_loop("scheduler", settings.scheduler_interval_seconds, schedule, loop_tracker)),
-                asyncio.create_task(_loop("outbox", 0.5, relay, loop_tracker)),
-                asyncio.create_task(
-                    _loop("token_cleanup", settings.token_cleanup_interval_seconds, _token_cleanup, loop_tracker)
-                ),
-            ]
+        tasks: list[asyncio.Task] = [
+            asyncio.create_task(_ensure_bucket(app.state.storage)),
+            *_start_background_loops(settings, app.state),
+        ]
         try:
             yield
         finally:
@@ -252,6 +279,7 @@ def create_app(  # noqa: PLR0915
     from xgpu.identity.api import router as identity_router
     from xgpu.jobs.api import router as jobs_router
     from xgpu.mcp.api import router as mcp_router
+    from xgpu.notifications.api import router as notifications_router
     from xgpu.web.observability import router as observability_router
     from xgpu.pipelines.api import router as pipelines_router
     from xgpu.plugins.api import router as plugins_router
@@ -286,6 +314,7 @@ def create_app(  # noqa: PLR0915
         endpoints_agent_router,
         plugins_router,
         mcp_router,
+        notifications_router,
         telemetry_router,
         workspaces_router,
         observability_router,

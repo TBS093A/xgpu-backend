@@ -196,6 +196,7 @@ def _handle_provision_server(
         packages=req.packages,
         image=req.image,
         tools=req.tools,
+        version=req.version,
     )
     structured = {
         "provision": ServerProvisionResponseSchema.model_validate(row).model_dump(mode="json"),
@@ -475,6 +476,85 @@ def _handle_delete_endpoint(
     return {"deleted": True, "endpoint_id": endpoint_id}, f"Deleted inference endpoint {name} ({endpoint_id})"
 
 
+def _wrap_ops_handler(fn, label: str):
+    def _wrapped(
+        db: Session,
+        principal: Principal,
+        storage: Storage,
+        hf_client: HuggingFaceClient,
+        arguments: dict[str, Any],
+        project_id: int | None,
+    ) -> tuple[dict[str, Any], str]:
+        data = fn(db, principal, storage, hf_client, arguments, project_id)
+        return data, label
+
+    return _wrapped
+
+
+def _build_ops_tools() -> tuple[CoreMcpTool, ...]:
+    from xgpu.mcp import ops_tools as ops
+
+    specs: list[tuple[str, str, tuple[str, ...], bool, dict[str, Any], Any]] = [
+        ("jobs.list_jobs", "List recent GPU jobs visible to the caller.", ("jobs:read",), False,
+         {"type": "object", "properties": {"status": {"type": "string"}, "limit": {"type": "integer", "default": 30}}},
+         ops.handle_list_jobs),
+        ("jobs.get_job", "Inspect a job's status, tasks, progress, result, and errors.", ("jobs:read",), False,
+         {"type": "object", "required": ["job_id"], "properties": {"job_id": {"type": "string"}}},
+         ops.handle_get_job),
+        ("jobs.submit_job", "Submit a GPU workload job (blender-render, lora-finetune, model-quantize, image-generation, pytorch-ddp, photogrammetry, etc.).", ("jobs:submit",), True,
+         {"type": "object", "required": ["workload_type"], "properties": {"workload_type": {"type": "string"}, "params": {"type": "object"}, "priority": {"type": "integer", "default": 0}, "placement": {"type": "object"}, "project_id": {"type": "integer"}}},
+         ops.handle_submit_job),
+        ("jobs.cancel_job", "Cancel a running or queued GPU job.", ("jobs:cancel",), True,
+         {"type": "object", "required": ["job_id"], "properties": {"job_id": {"type": "string"}}},
+         ops.handle_cancel_job),
+        ("pipelines.list_pipelines", "List multi-step linear and DAG pipelines.", ("jobs:read",), False,
+         {"type": "object", "properties": {"limit": {"type": "integer", "default": 20}}},
+         ops.handle_list_pipelines),
+        ("pipelines.submit_pipeline", "Submit a multi-step linear or DAG pipeline (e.g. blender-render -> video-encode, lora-finetune -> model-quantize).", ("jobs:submit",), True,
+         {"type": "object", "required": ["steps"], "properties": {"name": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object"}}, "priority": {"type": "integer", "default": 0}, "project_id": {"type": "integer"}}},
+         ops.handle_submit_pipeline),
+        ("pipelines.cancel_pipeline", "Cancel an active pipeline and its running steps.", ("jobs:cancel",), True,
+         {"type": "object", "required": ["pipeline_id"], "properties": {"pipeline_id": {"type": "string"}}},
+         ops.handle_cancel_pipeline),
+        ("storage.get_stats", "Get per-section storage usage, MinIO disk capacity, quota status, >85% alerts, and reclaimable bytes.", ("models:read",), False,
+         {"type": "object", "properties": {"project_id": {"type": "integer"}}},
+         ops.handle_storage_stats),
+        ("storage.preview_cleanup", "Dry-run preview of stale/unreferenced storage objects eligible for cleanup.", ("models:write",), False,
+         {"type": "object", "properties": {"min_age_hours": {"type": "number", "default": 24}, "include_failed_jobs": {"type": "boolean", "default": True}}},
+         ops.handle_preview_storage_cleanup),
+        ("storage.run_cleanup", "Delete stale/unreferenced artifacts from object storage (supports dry_run).", ("models:write",), True,
+         {"type": "object", "properties": {"min_age_hours": {"type": "number", "default": 24}, "include_failed_jobs": {"type": "boolean", "default": True}, "categories": {"type": "array", "items": {"type": "string"}}, "dry_run": {"type": "boolean", "default": False}}},
+         ops.handle_run_storage_cleanup),
+        ("compute.list_pools", "List compute pools, regions, policies, and member node IDs.", ("pools:read",), False,
+         {"type": "object", "properties": {}},
+         ops.handle_list_pools),
+        ("experiments.list_experiments", "List experiment tracking workspaces and run counts.", ("jobs:read",), False,
+         {"type": "object", "properties": {"limit": {"type": "integer", "default": 30}}},
+         ops.handle_list_experiments),
+        ("endpoints.list_keys", "List scoped OpenAI-compatible API keys for an inference endpoint.", ("endpoints:manage",), False,
+         {"type": "object", "required": ["endpoint_id"], "properties": {"endpoint_id": {"type": "string"}}},
+         ops.handle_list_endpoint_keys),
+        ("endpoints.create_key", "Create a scoped xgpu_ep_... API key for an inference endpoint (OpenAI clients).", ("endpoints:manage",), True,
+         {"type": "object", "required": ["endpoint_id", "name"], "properties": {"endpoint_id": {"type": "string"}, "name": {"type": "string"}, "rpm_limit": {"type": "integer"}}},
+         ops.handle_create_endpoint_key),
+        ("endpoints.revoke_key", "Revoke a scoped endpoint API key immediately.", ("endpoints:manage",), True,
+         {"type": "object", "required": ["endpoint_id", "key_id"], "properties": {"endpoint_id": {"type": "string"}, "key_id": {"type": "string"}}},
+         ops.handle_revoke_endpoint_key),
+    ]
+    return tuple(
+        CoreMcpTool(
+            name=name,
+            description=desc,
+            required_scopes=scopes,
+            mode="sync",
+            mutating=mutating,
+            input_schema=schema,
+            handler=_wrap_ops_handler(fn, f"Executed {name}"),
+        )
+        for name, desc, scopes, mutating, schema, fn in specs
+    )
+
+
 CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
     CoreMcpTool(
         name="catalog.search_huggingface_models",
@@ -731,6 +811,7 @@ CORE_MCP_TOOLS: tuple[CoreMcpTool, ...] = (
         },
         handler=_handle_delete_endpoint,
     ),
+    *_build_ops_tools(),
 )
 
 _CORE_TOOLS_BY_NAME: dict[str, CoreMcpTool] = {tool.name: tool for tool in CORE_MCP_TOOLS}

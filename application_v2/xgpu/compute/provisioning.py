@@ -28,14 +28,16 @@ from xgpu.workloads.python_runtime import AI_WORKLOAD_CAPABILITIES, TORCH_VERSIO
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]<>!=~,@/]{0,199}$")
 _TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,299}$")
+_VERSION_RE = re.compile(r"^(?:latest|v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)$")
 _TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED"})
 _MAX_LOG_LINES = 200
 
-INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg", "llama-cpp"})
+INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg", "llama-cpp", "colmap"})
 TOOL_WORKLOAD_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "blender": ("blender-render", "blender-synthetic"),
     "ffmpeg": ("video-encode",),
     "llama-cpp": ("inference-server", "model-quantize"),
+    "colmap": ("photogrammetry",),
 }
 
 
@@ -135,6 +137,13 @@ def _build_python_runtime_spec(
     return spec
 
 
+def _validate_agent_version(version: str | None) -> str:
+    val = (version or "latest").strip()
+    if not _VERSION_RE.match(val):
+        raise InvalidInputError(f"Invalid target agent version {version!r}; use 'latest' or semver like 'v0.19.0'")
+    return val
+
+
 def _build_provision_spec(
     *,
     kind: str,
@@ -144,6 +153,7 @@ def _build_provision_spec(
     packages: list[str],
     image: str | None,
     tools: list[str],
+    version: str | None = None,
 ) -> dict[str, Any]:
     if kind == "python_runtime":
         return _build_python_runtime_spec(
@@ -159,6 +169,8 @@ def _build_provision_spec(
         return {"tools": _validate_tools(tools)}
     if kind == "install_tools":
         return {"tools": _validate_install_tools(tools)}
+    if kind == "agent_upgrade":
+        return {"version": _validate_agent_version(version)}
     raise InvalidInputError(f"Unsupported provision kind {kind!r}")
 
 
@@ -174,6 +186,7 @@ def create_server_provision(
     packages: list[str] | None = None,
     image: str | None = None,
     tools: list[str] | None = None,
+    version: str | None = None,
 ) -> ServerProvision:
     """Validate permissions & spec, persist a PENDING ServerProvision, and emit an audit event."""
     server = db.get(Server, server_id)
@@ -190,6 +203,7 @@ def create_server_provision(
         packages=list(packages or []),
         image=image,
         tools=list(tools or []),
+        version=version,
     )
     now = datetime.now(timezone.utc)
     row = ServerProvision(
@@ -262,6 +276,8 @@ def pending_provisions_for_agent(db: Session, server_id: int) -> list[dict[str, 
             directive["image"] = spec["image"]
         if spec.get("tools"):
             directive["tools"] = spec["tools"]
+        if spec.get("version"):
+            directive["version"] = spec["version"]
         directives.append(directive)
     return directives
 
