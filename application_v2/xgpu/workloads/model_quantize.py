@@ -8,6 +8,8 @@ as an immutable ``ModelVersion`` in Model Registry for 1-click ``llama-cpp`` ser
 from __future__ import annotations
 
 import enum
+import json
+import math
 from pathlib import Path
 
 from pydantic import Field
@@ -28,7 +30,7 @@ from xgpu.workloads.base import (
     register,
 )
 from xgpu.workloads.inputs import CHECKPOINTS, folder_files, folder_inputs
-from xgpu.workloads.outputs import METRICS_FILE, stored_metrics
+from xgpu.workloads.outputs import MAX_METRICS_BYTES, resolve_job_metrics_key
 
 BASE_MODEL_DIR = f"{WORK_IN}/base_model"
 
@@ -71,6 +73,26 @@ class ModelQuantizeParams(AiModelParams):
         max_length=128,
         description="Optional ModelFamily name to create or reuse in the job's project for auto-registration.",
     )
+
+
+def _read_quantize_metrics(storage, prefix: str, job) -> dict:
+    """Read metrics.json from the winning attempt, preserving both numbers and digest/file metadata."""
+    key = resolve_job_metrics_key(storage, prefix, job)
+    try:
+        raw = json.loads(storage.read(key, MAX_METRICS_BYTES))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for name, value in raw.items():
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int | float) and math.isfinite(value):
+            out[str(name)] = value
+        elif isinstance(value, str) and len(value) <= 256:
+            out[str(name)] = value
+    return out
 
 
 def _auto_register_version(db, job, model: AiModel, params: ModelQuantizeParams, metrics: dict) -> dict | None:
@@ -195,7 +217,7 @@ class ModelQuantize(AiModelWorkload):
         )
         db.add(model)
         db.flush()
-        metrics = stored_metrics(storage, prefix + METRICS_FILE) or {}
+        metrics = _read_quantize_metrics(storage, prefix, job)
         registered = _auto_register_version(db, job, model, params, metrics)
         return {
             "path": prefix,

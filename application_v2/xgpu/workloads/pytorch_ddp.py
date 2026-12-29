@@ -64,7 +64,7 @@ from xgpu.workloads.inputs import (
     folder_inputs,
     resume_inputs,
 )
-from xgpu.workloads.outputs import METRICS_FILE, dataset_prefix, register_dataset, stored_metrics
+from xgpu.workloads.outputs import dataset_prefix, register_dataset, resolve_job_metrics_key, stored_metrics
 from xgpu.workloads.python_runtime import python_runtime
 from xgpu.workloads.script_runner import torchrun_command
 
@@ -239,7 +239,7 @@ class PytorchDdp(Workload):
             "path": prefix,
             "dataset_id": dataset.id,
             "files": files,
-            "metrics": stored_metrics(storage, prefix + METRICS_FILE),
+            "metrics": stored_metrics(storage, resolve_job_metrics_key(storage, prefix, job, rank=0)),
         }
 
 
