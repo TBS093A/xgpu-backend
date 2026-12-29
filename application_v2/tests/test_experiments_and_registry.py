@@ -273,6 +273,25 @@ def test_list_experiments_multi_run_series_and_auto_log_from_job_metrics(api):
     assert client.delete(f"/experiments/v1/runs/{r2['id']}", headers=alice).status_code == 204
     assert client.get("/experiments/v1/experiments", headers=alice).json()["experiments"][0]["run_count"] == 1
 
+    # Model Registry family list & delete (server-backed ResourceList parity)
+    fam = client.post(
+        "/models/v1/families",
+        json={"project_id": proj_id, "name": "qwen-bench-family", "framework": "pytorch"},
+        headers=alice,
+    ).json()
+    client.post(
+        f"/models/v1/families/{fam['id']}/versions",
+        json={"artifact_uri": "s3://xgpu/models/qwen/v1", "artifact_digest": "sha256:" + "a" * 64},
+        headers=alice,
+    )
+    fams = client.get("/models/v1/families", headers=alice)
+    assert fams.status_code == 200
+    assert len(fams.json()["families"]) == 1
+    assert fams.json()["families"][0]["version_count"] == 1
+    assert client.get("/models/v1/families", headers=bob).json()["families"] == []
+    assert client.delete(f"/models/v1/families/{fam['id']}", headers=alice).status_code == 204
+    assert client.get("/models/v1/families", headers=alice).json()["families"] == []
+
 
 def test_parse_metric_lines_and_benchmark_summary_math():
     from xgpu.endpoints.benchmark import summarize_benchmark_samples

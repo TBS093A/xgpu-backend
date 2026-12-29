@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from xgpu.clock import utcnow
+from xgpu.compute.models import Server
 from xgpu.db import SessionLocal
 from xgpu.endpoints import service as endpoint_service
 from xgpu.endpoints.lifecycle import _percentile, _safe_float, _safe_int
@@ -18,6 +19,8 @@ from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, InferenceEndpoi
 from xgpu.experiments.auto_log import ensure_experiment
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun
+from xgpu.jobs.domain import ATTEMPT_ACTIVE
+from xgpu.jobs.models import Attempt, Task
 
 POLL_INTERVAL_SECONDS = 0.05
 _sink = PostgresMetricSink()
@@ -100,6 +103,44 @@ def summarize_benchmark_samples(samples: list[dict[str, Any]], *, duration_secon
     }
 
 
+def _format_gpu_label(server: Server) -> str:
+    raw = getattr(server, "gpu", None)
+    if isinstance(raw, list) and raw:
+        names = [str(g.get("name") or "").strip() for g in raw if isinstance(g, dict) and g.get("name")]
+        if names:
+            unique = list(dict.fromkeys(names))
+            return f"{len(names)}× {unique[0]}" if len(unique) == 1 and len(names) > 1 else ", ".join(unique)
+    return "CPU / Unknown GPU"
+
+
+def _collect_endpoint_hardware(db: Session, endpoint: InferenceEndpoint) -> dict[str, Any]:
+    """Snapshot the live compute nodes and GPU cards executing an endpoint's active replicas."""
+    replica_ids = [job.id for job in endpoint_service.active_replicas(endpoint)]
+    if not replica_ids:
+        return {}
+    rows = (
+        db.query(Attempt.server_id)
+        .join(Task, Task.id == Attempt.task_id)
+        .filter(Task.job_id.in_(replica_ids), Attempt.status.in_(list(ATTEMPT_ACTIVE)), Attempt.server_id.isnot(None))
+        .distinct()
+        .all()
+    )
+    server_ids = sorted({int(r[0]) for r in rows if r[0] is not None})
+    if not server_ids:
+        return {}
+    servers = db.query(Server).filter(Server.id.in_(server_ids)).order_by(Server.name.asc()).all()
+    node_gpus = [{"node": s.name, "gpu": _format_gpu_label(s)} for s in servers]
+    executor_nodes = [entry["node"] for entry in node_gpus]
+    gpu_cards = list(dict.fromkeys(entry["gpu"] for entry in node_gpus))
+    hardware_group = " + ".join(f"{entry['node']} ({entry['gpu']})" for entry in node_gpus)
+    return {
+        "executor_nodes": executor_nodes,
+        "gpu_cards": gpu_cards,
+        "node_gpus": node_gpus,
+        "hardware_group": hardware_group,
+    }
+
+
 def create_benchmark_run(
     db: Session,
     *,
@@ -134,6 +175,7 @@ def create_benchmark_run(
         else f"{endpoint.name}-c{config.concurrency}-n{config.total_requests}"
     )[:128]
     tags = list(dict.fromkeys(["benchmark", "stress-test", sharding, f"c{config.concurrency}"]))
+    hardware = _collect_endpoint_hardware(db, endpoint)
     params = {
         "endpoint_id": endpoint.id,
         "endpoint_name": endpoint.name,
@@ -146,6 +188,7 @@ def create_benchmark_run(
         "total_requests": config.total_requests,
         "max_tokens": config.max_tokens,
         "stream": config.stream,
+        **hardware,
     }
     run = ExperimentRun(
         experiment_id=exp.id,
@@ -198,13 +241,19 @@ def _record_step_in_db(run_id: str | None, step: int, sample: dict[str, Any], to
         db.commit()
 
 
-def _finalize_run_in_db(run_id: str | None, summary: dict[str, Any]) -> None:
+def _finalize_run_in_db(run_id: str | None, summary: dict[str, Any], *, endpoint_id: str | None = None) -> None:
     if not run_id:
         return
     with SessionLocal() as db:
         run = db.get(ExperimentRun, run_id)
         if run is None:
             return
+        if endpoint_id and not (run.params or {}).get("executor_nodes"):
+            ep = db.get(InferenceEndpoint, endpoint_id)
+            if ep is not None:
+                hw = _collect_endpoint_hardware(db, ep)
+                if hw:
+                    run.params = {**(run.params or {}), **hw}
         numeric_summary = {
             k: v
             for k, v in summary.items()
@@ -386,5 +435,5 @@ async def execute_endpoint_benchmark(
     samples.sort(key=lambda s: int(s.get("step", 0)))
     duration_seconds = max(1e-4, time.perf_counter() - started_at)
     summary = summarize_benchmark_samples(samples, duration_seconds=duration_seconds)
-    _finalize_run_in_db(run_id, summary)
+    _finalize_run_in_db(run_id, summary, endpoint_id=endpoint_id)
     return {"summary": summary, "requests": samples}

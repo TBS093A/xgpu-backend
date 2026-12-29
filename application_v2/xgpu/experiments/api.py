@@ -477,6 +477,68 @@ def clone_run_reproducible(
 # --- Immutable Model Version Registry & Lineage (D02) -------------------------------------------
 
 
+def _present_family(fam: ModelFamily) -> dict[str, Any]:
+    ordered_versions = sorted(fam.versions or [], key=lambda v: v.version, reverse=True)
+    return {
+        "id": fam.id,
+        "project_id": fam.project_id,
+        "name": fam.name,
+        "framework": fam.framework,
+        "license": fam.license,
+        "model_card": fam.model_card,
+        "created_at": fam.created_at.isoformat(),
+        "version_count": len(ordered_versions),
+        "versions": [
+            {
+                "id": mv.id,
+                "family_id": mv.family_id,
+                "version": mv.version,
+                "artifact_uri": mv.artifact_uri,
+                "artifact_digest": mv.artifact_digest,
+                "source_run_id": mv.source_run_id,
+                "base_version_id": mv.base_version_id,
+                "stage": mv.stage.value,
+                "aliases": mv.aliases or [],
+                "created_at": mv.created_at.isoformat(),
+            }
+            for mv in ordered_versions
+        ],
+    }
+
+
+@router.get("/models/v1/families")
+def list_model_families(
+    project_id: int | None = None,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    """List ModelFamilies across accessible projects including their immutable versions."""
+    allowed = _authorized_experiment_project_ids(db, principal, project_id)
+    if not allowed:
+        return {"families": []}
+    fams = (
+        db.query(ModelFamily)
+        .filter(ModelFamily.project_id.in_(sorted(allowed)))
+        .order_by(ModelFamily.created_at.desc())
+        .all()
+    )
+    return {"families": [_present_family(f) for f in fams]}
+
+
+@router.delete("/models/v1/families/{family_id}", status_code=204)
+def delete_model_family(
+    family_id: str,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    fam = db.get(ModelFamily, family_id)
+    if fam is None:
+        raise HTTPException(status_code=404, detail="ModelFamily not found")
+    require_project_access(db, principal, fam.project_id, write=True)
+    db.delete(fam)
+    db.commit()
+
+
 @router.post("/models/v1/families", status_code=201)
 def create_model_family(
     data: ModelFamilyCreateIn,

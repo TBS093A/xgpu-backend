@@ -17991,6 +17991,57 @@
    }
   },
   "/models/v1/families": {
+   "get": {
+    "description": "List ModelFamilies across accessible projects including their immutable versions.",
+    "operationId": "list_model_families_models_v1_families_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Model Families",
+    "tags": [
+     "experiments"
+    ]
+   },
    "post": {
     "operationId": "create_model_family_models_v1_families_post",
     "requestBody": {
@@ -18029,6 +18080,46 @@
      }
     ],
     "summary": "Create Model Family",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/models/v1/families/{family_id}": {
+   "delete": {
+    "operationId": "delete_model_family_models_v1_families__family_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "family_id",
+      "required": true,
+      "schema": {
+       "title": "Family Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Delete Model Family",
     "tags": [
      "experiments"
     ]
