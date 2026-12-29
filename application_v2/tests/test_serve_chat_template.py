@@ -103,6 +103,11 @@ def test_resolve_quantization_auto_switches_to_4bit_when_weights_exceed_vram_bud
     # CPU never uses bitsandbytes CUDA quantization
     assert resolve("4bit", -1, 15 * gib, 0) == "none"
     assert resolve("auto", -1, 15 * gib, 0) == "none"
+    # Pre-Turing GPUs (e.g. Maxwell sm_50, Pascal sm_61) skip auto 4bit bitsandbytes NF4
+    assert resolve("auto", 0, 15 * gib, 3 * gib, compute_capability=(5, 0)) == "none"
+    assert resolve("auto", 0, 15 * gib, 3 * gib, compute_capability=(6, 1)) == "none"
+    # Turing/Ampere+ (sm_75+) enable auto 4bit NF4 when weights exceed VRAM budget
+    assert resolve("auto", 0, 15 * gib, 5 * gib, compute_capability=(8, 6)) == "4bit"
 
 
 def test_is_multimodal_config_detects_vlm_and_ignores_text_only(tmp_path):

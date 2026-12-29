@@ -83,13 +83,26 @@ def _model_weight_bytes(model_dir):
     return safetensors_total or legacy_total
 
 
-def _resolve_quantization(requested, target_device, weight_bytes, vram_bytes):
-    """Decide quantization mode universally from device VRAM and model weight size."""
+def _cuda_capability(target_device):
+    if target_device == -1:
+        return None
+    try:
+        if torch.cuda.is_available():
+            return tuple(torch.cuda.get_device_capability(target_device))
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_quantization(requested, target_device, weight_bytes, vram_bytes, compute_capability=None):
+    """Decide quantization mode universally from device VRAM, GPU arch, and model weight size."""
     if target_device == -1:
         return "none"
     mode = str(requested or "auto").lower()
     if mode in ("none", "4bit", "8bit"):
         return mode
+    if compute_capability is not None and tuple(compute_capability) < (7, 5):
+        return "none"
     if vram_bytes > 0 and weight_bytes > int(vram_bytes * AUTO_QUANT_VRAM_RATIO):
         return "4bit"
     return "none"
@@ -488,9 +501,12 @@ def _generate_inference(model, inputs, gen_kwargs, streamer=None):
 
 
 def _select_dtype(target_device):
-    """Choose optimal universal dtype from device capabilities (bf16 -> fp16 on CUDA, fp32 on CPU)."""
+    """Choose optimal universal dtype from device capabilities (native sm_80+ bf16 -> fp16 on CUDA, fp32 on CPU)."""
     if target_device == -1:
         return torch.float32
+    cap = _cuda_capability(target_device)
+    if cap is not None and cap[0] < 8:
+        return torch.float16
     if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
         return torch.bfloat16
     return torch.float16
@@ -674,7 +690,13 @@ def _infer_compute_first_device_map(model_cls, model_dir, quant, compute_dtype, 
 def _build_load_options(target_device, compute_dtype):
     vram_bytes = _gpu_vram_budget_bytes(0, float(args.get("gpu_memory_utilization", 0.90))) if target_device != -1 else 0
     weight_bytes = _model_weight_bytes(args["model"])
-    quant = _resolve_quantization(args.get("quantization", "auto"), target_device, weight_bytes, vram_bytes)
+    quant = _resolve_quantization(
+        args.get("quantization", "auto"),
+        target_device,
+        weight_bytes,
+        vram_bytes,
+        compute_capability=_cuda_capability(target_device),
+    )
     device_map_mode = str(args.get("device_map", "auto")).lower()
     use_device_map = target_device != -1 and (
         device_map_mode == "auto" or quant in ("4bit", "8bit") or (vram_bytes > 0 and weight_bytes > vram_bytes)
