@@ -845,13 +845,14 @@ def _build_engine():
             res = _build_multimodal_engine(target, model_kwargs, use_device_map, quant, compute_dtype, vram_bytes, weight_bytes)
             _emit_progress(96, "Finalizing multimodal runtime")
             return res
+        pipe_model_kwargs = {k: v for k, v in model_kwargs.items() if k != "local_files_only"}
         pipe_kwargs = {
             "model": args["model"],
-            "model_kwargs": model_kwargs,
+            "model_kwargs": pipe_model_kwargs,
         }
         if use_device_map:
             pipe_kwargs["device_map"] = "auto"
-            model_kwargs.pop("device_map", None)
+            pipe_model_kwargs.pop("device_map", None)
         else:
             pipe_kwargs["device"] = target
         try:
