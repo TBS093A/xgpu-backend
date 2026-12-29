@@ -37,6 +37,16 @@ inference_request_duration_seconds = Histogram(
     "End-to-end inference request completion duration in seconds (non-streaming)",
     buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0),
 )
+inference_tokens_total = Counter(
+    "xgpu_inference_tokens_total",
+    "Total inference tokens processed grouped by kind (prompt or completion)",
+    ["kind"],
+)
+inference_tokens_per_second = Histogram(
+    "xgpu_inference_tokens_per_second",
+    "Observed inference generation throughput in completion tokens per second",
+    buckets=(1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0, 100.0, 200.0, 500.0),
+)
 telemetry_buffer_dropped = Counter(
     "xgpu_telemetry_buffer_dropped_total",
     "Telemetry records dropped due to bounded outage buffer overflow",

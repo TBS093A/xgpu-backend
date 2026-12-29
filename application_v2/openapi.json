@@ -2230,6 +2230,141 @@
     "title": "EndpointCreateSchema",
     "type": "object"
    },
+   "EndpointMetricsSchema": {
+    "properties": {
+     "avg_decode_tokens_per_second": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avg Decode Tokens Per Second"
+     },
+     "avg_inter_token_latency_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avg Inter Token Latency Ms"
+     },
+     "avg_tokens_per_second": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avg Tokens Per Second"
+     },
+     "done_count": {
+      "default": 0,
+      "title": "Done Count",
+      "type": "integer"
+     },
+     "error_count": {
+      "default": 0,
+      "title": "Error Count",
+      "type": "integer"
+     },
+     "error_rate": {
+      "default": 0.0,
+      "title": "Error Rate",
+      "type": "number"
+     },
+     "latency_p50_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency P50 Ms"
+     },
+     "latency_p95_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency P95 Ms"
+     },
+     "peak_tokens_per_second": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Peak Tokens Per Second"
+     },
+     "peak_vram_mb": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Peak Vram Mb"
+     },
+     "sample_count": {
+      "default": 0,
+      "title": "Sample Count",
+      "type": "integer"
+     },
+     "total_completion_tokens": {
+      "default": 0,
+      "title": "Total Completion Tokens",
+      "type": "integer"
+     },
+     "total_prompt_tokens": {
+      "default": 0,
+      "title": "Total Prompt Tokens",
+      "type": "integer"
+     },
+     "ttft_p50_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ttft P50 Ms"
+     },
+     "ttft_p95_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ttft P95 Ms"
+     }
+    },
+    "title": "EndpointMetricsSchema",
+    "type": "object"
+   },
    "EndpointRevisionCreateSchema": {
     "properties": {
      "params": {
@@ -2356,6 +2491,9 @@
      "max_replicas": {
       "title": "Max Replicas",
       "type": "integer"
+     },
+     "metrics": {
+      "$ref": "#/components/schemas/EndpointMetricsSchema"
      },
      "min_replicas": {
       "title": "Min Replicas",

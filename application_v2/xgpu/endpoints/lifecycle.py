@@ -236,16 +236,133 @@ class EndpointSloSnapshot:
     ttft_p50_ms: float
     ttft_p95_ms: float
     latency_p95_ms: float
+    latency_p50_ms: float = 0.0
+    avg_tokens_per_second: float = 0.0
+    peak_tokens_per_second: float = 0.0
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, math.ceil((pct / 100.0) * len(ordered)) - 1))
+    return ordered[idx]
+
+
+def _safe_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) and parsed >= 0 else None
+
+
+def _safe_int(value: Any) -> int:
+    if value is None:
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _accumulate_output_metrics(output: Any, acc: dict[str, Any]) -> None:
+    if not isinstance(output, dict):
+        return
+    usage = output.get("usage")
+    if isinstance(usage, dict):
+        acc["prompt_tokens"] += _safe_int(usage.get("prompt_tokens"))
+        acc["completion_tokens"] += _safe_int(usage.get("completion_tokens"))
+    timings = output.get("timings")
+    if not isinstance(timings, dict):
+        return
+    for key, dest, positive_only in (
+        ("ttft_ms", "ttfts", False),
+        ("tokens_per_second", "tok_s", True),
+        ("decode_tokens_per_second", "decode_tok_s", True),
+        ("inter_token_latency_ms", "itl", True),
+    ):
+        val = _safe_float(timings.get(key))
+        if val is not None and (not positive_only or val > 0):
+            acc[dest].append(val)
+    vram = _safe_int(timings.get("peak_vram_mb"))
+    if vram > 0:
+        acc["vram"].append(vram)
+
+
+def summarize_endpoint_requests(records: list[Any]) -> dict[str, Any]:
+    """Compute rolling latency, TTFT, tok/s, ITL, token totals and peak VRAM from terminal requests."""
+    acc: dict[str, Any] = {
+        "latencies": [],
+        "ttfts": [],
+        "tok_s": [],
+        "decode_tok_s": [],
+        "itl": [],
+        "vram": [],
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+    }
+    done_count = 0
+    error_count = 0
+
+    for rec in records:
+        status = getattr(rec, "status", None)
+        status_str = status.value if hasattr(status, "value") else str(status or "")
+        if status_str == "FAILED":
+            error_count += 1
+        elif status_str == "DONE":
+            done_count += 1
+
+        created = getattr(rec, "created_at", None)
+        finished = getattr(rec, "finished_at", None)
+        if created is not None and finished is not None:
+            acc["latencies"].append(max(0.0, (finished - created).total_seconds() * 1000.0))
+
+        _accumulate_output_metrics(getattr(rec, "output", None), acc)
+
+    sample_count = done_count + error_count
+    latencies = acc["latencies"]
+    ttfts = acc["ttfts"]
+    tok_s_vals = acc["tok_s"]
+    decode_tok_s_vals = acc["decode_tok_s"]
+    itl_vals = acc["itl"]
+    vram_vals = acc["vram"]
+    return {
+        "sample_count": sample_count,
+        "done_count": done_count,
+        "error_count": error_count,
+        "error_rate": round(error_count / sample_count, 4) if sample_count else 0.0,
+        "ttft_p50_ms": round(_percentile(ttfts, 50.0), 2) if ttfts else None,
+        "ttft_p95_ms": round(_percentile(ttfts, 95.0), 2) if ttfts else None,
+        "latency_p50_ms": round(_percentile(latencies, 50.0), 2) if latencies else None,
+        "latency_p95_ms": round(_percentile(latencies, 95.0), 2) if latencies else None,
+        "avg_tokens_per_second": round(sum(tok_s_vals) / len(tok_s_vals), 2) if tok_s_vals else None,
+        "peak_tokens_per_second": round(max(tok_s_vals), 2) if tok_s_vals else None,
+        "avg_decode_tokens_per_second": (
+            round(sum(decode_tok_s_vals) / len(decode_tok_s_vals), 2) if decode_tok_s_vals else None
+        ),
+        "avg_inter_token_latency_ms": round(sum(itl_vals) / len(itl_vals), 2) if itl_vals else None,
+        "total_prompt_tokens": acc["prompt_tokens"],
+        "total_completion_tokens": acc["completion_tokens"],
+        "peak_vram_mb": max(vram_vals) if vram_vals else None,
+    }
 
 
 class EndpointSloTracker:
-    """Tracks bounded rolling TTFT, p95 latency, and error rate per endpoint and recommends scaling (I04)."""
+    """Tracks bounded rolling TTFT, p95 latency, tok/s, and error rate per endpoint and recommends scaling (I04)."""
 
     def __init__(self, *, window_size: int = 500) -> None:
         self.window_size = window_size
         self._ttft_ms: dict[str, deque[float]] = {}
         self._latency_ms: dict[str, deque[float]] = {}
         self._errors: dict[str, deque[int]] = {}
+        self._tok_s: dict[str, deque[float]] = {}
+        self._prompt_tokens: dict[str, int] = {}
+        self._completion_tokens: dict[str, int] = {}
 
     def record(
         self,
@@ -254,6 +371,9 @@ class EndpointSloTracker:
         ttft_ms: float | None,
         total_latency_ms: float,
         failed: bool = False,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        tokens_per_second: float | None = None,
     ) -> None:
         lat_q = self._latency_ms.setdefault(endpoint_id, deque(maxlen=self.window_size))
         err_q = self._errors.setdefault(endpoint_id, deque(maxlen=self.window_size))
@@ -263,19 +383,25 @@ class EndpointSloTracker:
             ttft_q = self._ttft_ms.setdefault(endpoint_id, deque(maxlen=self.window_size))
             ttft_q.append(float(ttft_ms))
             inference_ttft_seconds.observe(float(ttft_ms) / 1000.0)
+        if tokens_per_second is not None and tokens_per_second > 0:
+            tok_q = self._tok_s.setdefault(endpoint_id, deque(maxlen=self.window_size))
+            tok_q.append(float(tokens_per_second))
+        if prompt_tokens:
+            self._prompt_tokens[endpoint_id] = self._prompt_tokens.get(endpoint_id, 0) + max(0, int(prompt_tokens))
+        if completion_tokens:
+            self._completion_tokens[endpoint_id] = self._completion_tokens.get(endpoint_id, 0) + max(
+                0, int(completion_tokens)
+            )
 
     @staticmethod
     def _percentile(values: list[float], pct: float) -> float:
-        if not values:
-            return 0.0
-        ordered = sorted(values)
-        idx = min(len(ordered) - 1, max(0, math.ceil((pct / 100.0) * len(ordered)) - 1))
-        return ordered[idx]
+        return _percentile(values, pct)
 
     def snapshot(self, endpoint_id: str) -> EndpointSloSnapshot:
         lat = list(self._latency_ms.get(endpoint_id, ()))
         ttft = list(self._ttft_ms.get(endpoint_id, ()))
         errs = list(self._errors.get(endpoint_id, ()))
+        toks = list(self._tok_s.get(endpoint_id, ()))
         count = len(lat)
         err_count = sum(errs)
         return EndpointSloSnapshot(
@@ -286,6 +412,11 @@ class EndpointSloTracker:
             ttft_p50_ms=self._percentile(ttft, 50.0),
             ttft_p95_ms=self._percentile(ttft, 95.0),
             latency_p95_ms=self._percentile(lat, 95.0),
+            latency_p50_ms=self._percentile(lat, 50.0),
+            avg_tokens_per_second=round(sum(toks) / len(toks), 2) if toks else 0.0,
+            peak_tokens_per_second=round(max(toks), 2) if toks else 0.0,
+            total_prompt_tokens=self._prompt_tokens.get(endpoint_id, 0),
+            total_completion_tokens=self._completion_tokens.get(endpoint_id, 0),
         )
 
     def recommend_replicas(

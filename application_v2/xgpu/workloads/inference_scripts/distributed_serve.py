@@ -646,13 +646,82 @@ def _pipeline_step_once(stage, next_sock, req_id, input_ids, pos_cursor, tempera
     return int(_recv_msg(next_sock)["token_id"]), pos_cursor + seq_len
 
 
+def _count_tokens(tokenizer, text):
+    text = str(text or "")
+    if not text:
+        return 0
+    if tokenizer is not None:
+        try:
+            return int(len(tokenizer.encode(text, add_special_tokens=False)))
+        except Exception:
+            pass
+    return len(text.split())
+
+
+def _peak_vram_mb():
+    try:
+        if torch.cuda.is_available():
+            peak = max(int(torch.cuda.memory_allocated()), int(torch.cuda.max_memory_allocated()))
+            return round(peak / (1024 * 1024))
+    except Exception:
+        pass
+    return None
+
+
+def _build_generation_metrics(prompt_tokens, completion_tokens, started_at, first_token_at, finished_at, peak_vram_mb=None):
+    p_tok = max(0, int(prompt_tokens or 0))
+    c_tok = max(0, int(completion_tokens or 0))
+    total_s = max(1e-4, float(finished_at) - float(started_at))
+    total_ms = total_s * 1000.0
+    tok_s = round(c_tok / total_s, 2) if c_tok > 0 else 0.0
+
+    ttft_ms = None
+    prefill_ms = None
+    decode_ms = None
+    decode_tok_s = tok_s
+    itl_ms = round(total_ms / c_tok, 2) if c_tok > 0 else None
+
+    if first_token_at is not None and first_token_at >= started_at:
+        ttft_ms = round(max(0.0, (float(first_token_at) - float(started_at)) * 1000.0), 2)
+        prefill_ms = ttft_ms
+        decode_s = max(0.0, float(finished_at) - float(first_token_at))
+        decode_ms = round(decode_s * 1000.0, 2)
+        if c_tok > 1 and decode_s > 1e-4:
+            decode_tok_s = round((c_tok - 1) / decode_s, 2)
+            itl_ms = round((decode_s * 1000.0) / (c_tok - 1), 2)
+        elif c_tok == 1:
+            decode_tok_s = tok_s
+            itl_ms = round(total_ms, 2)
+
+    return {
+        "usage": {
+            "prompt_tokens": p_tok,
+            "completion_tokens": c_tok,
+            "total_tokens": p_tok + c_tok,
+        },
+        "timings": {
+            "ttft_ms": ttft_ms,
+            "prefill_ms": prefill_ms,
+            "decode_ms": decode_ms,
+            "total_ms": round(total_ms, 2),
+            "tokens_per_second": tok_s,
+            "decode_tokens_per_second": decode_tok_s,
+            "inter_token_latency_ms": itl_ms,
+            "peak_vram_mb": peak_vram_mb,
+        },
+    }
+
+
 def _pipeline_generate(stage, tokenizer, next_sock, data, name):
     req_id = name[:-5] if name.endswith(".json") else name
     enc = tokenizer(_format_prompt(tokenizer, data), return_tensors="pt")
     input_ids = enc["input_ids"].to(stage["device"])
+    prompt_tokens = int(input_ids.shape[-1])
     eos_ids = _eos_token_ids(tokenizer)
     stream = bool(data.get("stream", False))
     generated_ids, emitted_text, cancelled, pos_cursor = [], "", False, 0
+    started_at = time.perf_counter()
+    first_token_at = None
     try:
         for _ in range(_max_new_tokens(data)):
             if _is_cancelled(name):
@@ -661,6 +730,8 @@ def _pipeline_generate(stage, tokenizer, next_sock, data, name):
             next_tok, pos_cursor = _pipeline_step_once(
                 stage, next_sock, req_id, input_ids, pos_cursor, data.get("temperature"), data.get("top_p")
             )
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
             if next_tok in eos_ids:
                 break
             generated_ids.append(next_tok)
@@ -679,11 +750,19 @@ def _pipeline_generate(stage, tokenizer, next_sock, data, name):
         except Exception:
             pass
 
+    finished_at = time.perf_counter()
     final_text = tokenizer.decode(generated_ids, skip_special_tokens=True)
     if stream:
         rem = final_text[len(emitted_text) :]
         _append_chunk(name, [rem] if rem else [], done=True, error="Client disconnected" if cancelled else None)
-    out = {"text": final_text, "sharding_strategy": "pipeline", "world_size": stage["world_size"]}
+    out = {
+        "text": final_text,
+        "sharding_strategy": "pipeline",
+        "world_size": stage["world_size"],
+        **_build_generation_metrics(
+            prompt_tokens, len(generated_ids), started_at, first_token_at, finished_at, _peak_vram_mb()
+        ),
+    }
     if cancelled:
         out["cancelled"] = True
     return out
@@ -775,6 +854,7 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
     from transformers import TextIteratorStreamer
 
     inputs = tokenizer(_format_prompt(tokenizer, payload), return_tensors="pt").to(dev)
+    prompt_tokens = int(inputs["input_ids"].shape[-1])
     gen_kwargs = {"max_new_tokens": _max_new_tokens(payload)}
     temp = payload.get("temperature")
     if temp is not None and float(temp) > 0:
@@ -783,6 +863,8 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
     else:
         gen_kwargs["do_sample"] = False
 
+    started_at = time.perf_counter()
+    first_token_at = None
     if rank == 0 and payload.get("stream"):
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
         parts = []
@@ -795,17 +877,30 @@ def _tp_generate_one(model, tokenizer, dev, payload, name, rank, world_size):
         thread.start()
         for piece in streamer:
             if piece:
+                if first_token_at is None:
+                    first_token_at = time.perf_counter()
                 parts.append(piece)
                 _append_chunk(name, [piece], done=False)
         thread.join()
+        finished_at = time.perf_counter()
         _append_chunk(name, [], done=True)
         text = "".join(parts)
+        completion_tokens = _count_tokens(tokenizer, text)
     else:
         # Use torch.no_grad() (not inference_mode) so PyTorch DTensor/TP in-place collectives succeed.
         with torch.no_grad():
             out_ids = model.generate(**inputs, **gen_kwargs)
-        text = tokenizer.decode(out_ids[0][inputs["input_ids"].shape[-1] :], skip_special_tokens=True)
-    return {"text": text, "sharding_strategy": "tensor", "world_size": world_size}
+        finished_at = time.perf_counter()
+        completion_tokens = max(0, int(out_ids.shape[-1]) - prompt_tokens)
+        text = tokenizer.decode(out_ids[0][prompt_tokens:], skip_special_tokens=True)
+    return {
+        "text": text,
+        "sharding_strategy": "tensor",
+        "world_size": world_size,
+        **_build_generation_metrics(
+            prompt_tokens, completion_tokens, started_at, first_token_at, finished_at, _peak_vram_mb()
+        ),
+    }
 
 
 def _init_tp_device_and_backend(dist_cfg, dev):

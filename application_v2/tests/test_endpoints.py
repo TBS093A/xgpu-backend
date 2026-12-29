@@ -162,3 +162,75 @@ def test_endpoints_are_their_owners(api):
     replica = api.client.get(f"/endpoints/{created['id']}", headers=alice).json()["replicas"][0]
     assert api.client.delete(f"/endpoints/{created['id']}", headers=alice).status_code == 204
     assert api.job(alice, replica)["status"] == "CANCELLED"
+
+
+def test_endpoint_metrics_aggregate_tokens_per_second_ttft_and_vram(api):
+    alice = api.user("alice")
+    created = endpoint(api, alice, min_replicas=1)
+    assert created["metrics"]["sample_count"] == 0
+    assert created["metrics"]["avg_tokens_per_second"] is None
+
+    api.schedule()
+    node = replica_node(api, alice)
+    api.schedule()
+    (assignment,) = api.heartbeat(node)["assignments"]
+    attempt = assignment["attempt_id"]
+    api.event(node, attempt, status="RUNNING")
+
+    req1 = invoke(api, alice, created["id"], prompt="First").json()
+    req2 = invoke(api, alice, created["id"], prompt="Second").json()
+    claimed = claim(api, node, attempt, limit=4)["requests"]
+    assert {r["id"] for r in claimed} == {req1["id"], req2["id"]}
+
+    answer(
+        api,
+        node,
+        attempt,
+        {
+            "id": req1["id"],
+            "output": {
+                "text": "Answer one",
+                "usage": {"prompt_tokens": 12, "completion_tokens": 40, "total_tokens": 52},
+                "timings": {
+                    "ttft_ms": 120.0,
+                    "decode_ms": 1000.0,
+                    "total_ms": 1120.0,
+                    "tokens_per_second": 35.7,
+                    "decode_tokens_per_second": 39.0,
+                    "inter_token_latency_ms": 25.6,
+                    "peak_vram_mb": 2400,
+                },
+            },
+        },
+        {
+            "id": req2["id"],
+            "output": {
+                "text": "Answer two",
+                "usage": {"prompt_tokens": 18, "completion_tokens": 60, "total_tokens": 78},
+                "timings": {
+                    "ttft_ms": 200.0,
+                    "decode_ms": 1500.0,
+                    "total_ms": 1700.0,
+                    "tokens_per_second": 35.3,
+                    "decode_tokens_per_second": 41.0,
+                    "inter_token_latency_ms": 24.4,
+                    "peak_vram_mb": 2650,
+                },
+            },
+        },
+    )
+
+    refreshed = api.client.get(f"/endpoints/{created['id']}", headers=alice).json()
+    m = refreshed["metrics"]
+    assert m["sample_count"] == 2
+    assert m["done_count"] == 2
+    assert m["error_count"] == 0
+    assert m["total_prompt_tokens"] == 30
+    assert m["total_completion_tokens"] == 100
+    assert m["avg_tokens_per_second"] == 35.5
+    assert m["peak_tokens_per_second"] == 35.7
+    assert m["avg_decode_tokens_per_second"] == 40.0
+    assert m["avg_inter_token_latency_ms"] == 25.0
+    assert m["ttft_p50_ms"] == 120.0
+    assert m["ttft_p95_ms"] == 200.0
+    assert m["peak_vram_mb"] == 2650
