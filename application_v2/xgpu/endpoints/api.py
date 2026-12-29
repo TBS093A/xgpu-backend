@@ -870,6 +870,15 @@ async def chat_completions(  # noqa: C901, PLR0915
             chunks, status, output, err = polled
             frames = _drain_chunks(chunks, state)
             got_new = bool(frames)
+            if (
+                status == RequestStatus.DONE
+                and isinstance(output, dict)
+                and "tokens" in output
+                and "timings" not in output
+                and state.get("enrich_waits", 0) < 10
+            ):
+                state["enrich_waits"] = state.get("enrich_waits", 0) + 1
+                return frames, False, got_new
             terminal = _terminal_frames(status, state, output, err)
             if terminal is not None:
                 return frames + terminal, True, got_new

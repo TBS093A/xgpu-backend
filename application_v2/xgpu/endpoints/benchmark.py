@@ -249,6 +249,19 @@ def _extract_sample_from_request(
     }
 
 
+async def _await_streaming_timings(req_id: str, output: Any) -> Any:
+    """Wait briefly for the agent's final response JSON to enrich a finalized streaming request."""
+    if not (isinstance(output, dict) and "tokens" in output and "timings" not in output):
+        return output
+    for _ in range(12):
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        with SessionLocal() as db:
+            refreshed = db.get(EndpointRequest, req_id)
+            if refreshed is not None and isinstance(refreshed.output, dict) and "timings" in refreshed.output:
+                return refreshed.output
+    return output
+
+
 async def _run_single_request(
     endpoint_id: str,
     step: int,
@@ -303,6 +316,8 @@ async def _run_single_request(
             ttft_ms = (now_s - submitted_at) * 1000.0
 
         if status not in REQUEST_OPEN:
+            if status == RequestStatus.DONE:
+                output = await _await_streaming_timings(req_id, output)
             return _extract_sample_from_request(
                 step,
                 req_id,

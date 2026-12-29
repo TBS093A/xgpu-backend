@@ -332,13 +332,27 @@ def answer_request(
     error: str | None,
     now: datetime,
 ) -> bool:
-    """False when the request is no longer this attempt's (requeued after a lost lease, timed out)."""
+    """False when the request is no longer this attempt's (requeued after a lost lease, timed out).
+
+    Streaming replicas send ``chunks(done=True)`` right before the final response JSON containing
+    exact ``usage`` and ``timings`` (tok/s, TTFT, ITL, peak VRAM); allow the same attempt to enrich
+    its finalized streaming output with those fields.
+    """
     request = db.get(EndpointRequest, request_id, with_for_update=True)
-    if (
-        request is None
-        or request.attempt_id != attempt.id
-        or request.status != RequestStatus.CLAIMED
-    ):
+    if request is None or request.attempt_id != attempt.id:
+        return False
+    if request.status == RequestStatus.DONE:
+        if not error and isinstance(output, dict) and isinstance(request.output, dict):
+            merged = dict(request.output)
+            for key, val in output.items():
+                if key == "text" and merged.get("text"):
+                    continue
+                if val is not None:
+                    merged[key] = val
+            request.output = merged
+            return True
+        return False
+    if request.status != RequestStatus.CLAIMED:
         return False
     request.status = RequestStatus.FAILED if error else RequestStatus.DONE
     request.output, request.error, request.finished_at = (
