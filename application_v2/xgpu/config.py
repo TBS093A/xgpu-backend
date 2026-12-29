@@ -97,6 +97,13 @@ class Settings:
         if os.getenv("XGPU_STORAGE_HARD_QUOTA_BYTES")
         else None
     )
+    auto_cleanup_enabled: bool = field(default_factory=lambda: bool(_bool("XGPU_AUTO_CLEANUP_ENABLED", False)))
+    auto_cleanup_trigger_percent: float = field(default_factory=lambda: _float("XGPU_AUTO_CLEANUP_TRIGGER_PERCENT", 80.0))
+    auto_cleanup_min_age_hours: float = field(default_factory=lambda: _float("XGPU_AUTO_CLEANUP_MIN_AGE_HOURS", 48.0))
+    auto_cleanup_interval_seconds: float = field(
+        default_factory=lambda: _float("XGPU_AUTO_CLEANUP_INTERVAL_SECONDS", 3600.0)
+    )
+    latest_agent_version: str | None = field(default_factory=lambda: os.getenv("XGPU_LATEST_AGENT_VERSION") or None)
     presign_seconds: int = field(default_factory=lambda: _int("XGPU_PRESIGN_SECONDS", 6 * 3600))
 
     database_url: str = field(default_factory=_database_url)

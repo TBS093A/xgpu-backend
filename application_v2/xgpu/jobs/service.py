@@ -632,6 +632,20 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
 
         sync_job_run_status(db, job=job)
         emit(db, job_topic(job.id), "job.failed", job_id=job.id, error=job.error)
+        from xgpu.notifications.service import dispatch_webhook_event
+
+        dispatch_webhook_event(
+            db,
+            "job.failed",
+            {
+                "title": f"Job failed ({job.workload_type})",
+                "message": job.error or "Job failed",
+                "job_id": job.id,
+                "workload_type": job.workload_type,
+            },
+            user_id=job.user_id,
+            project_id=job.project_id,
+        )
         return
     awaiting_verdict = any(task.verification == Verification.PENDING for task in work)
     if statuses and all(status == TaskStatus.SUCCEEDED for status in statuses) and not awaiting_verdict:
@@ -665,6 +679,20 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
 
         sync_job_run_status(db, job=job)
         emit(db, job_topic(job.id), "job.succeeded", job_id=job.id, result=job.result)
+        from xgpu.notifications.service import dispatch_webhook_event
+
+        dispatch_webhook_event(
+            db,
+            "job.succeeded",
+            {
+                "title": f"Job succeeded ({job.workload_type})",
+                "message": f"Job {job.id[:8]} completed successfully.",
+                "job_id": job.id,
+                "workload_type": job.workload_type,
+            },
+            user_id=job.user_id,
+            project_id=job.project_id,
+        )
         return
     if job.status == JobStatus.PENDING and any(status != TaskStatus.PENDING for status in statuses):
         transition(job, JobStatus.RUNNING)

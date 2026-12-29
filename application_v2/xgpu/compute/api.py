@@ -335,6 +335,7 @@ def create_provision(
         packages=data.packages,
         image=data.image,
         tools=data.tools,
+        version=data.version,
     )
     return ServerProvisionResponseSchema.model_validate(row)
 

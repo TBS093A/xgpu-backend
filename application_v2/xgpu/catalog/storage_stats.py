@@ -465,3 +465,60 @@ def compute_storage_stats(
         "reclaimable_bytes": stale["total_bytes"],
         "reclaimable_count": stale["total_count"],
     }
+
+
+def run_auto_retention_pass(db: Session, storage: Storage) -> dict[str, Any]:
+    """Automatic storage retention pass: when disk % >= trigger, clean old stale artifacts & alert webhooks."""
+    settings = get_settings()
+    cap_raw = storage.capacity() if hasattr(storage, "capacity") else None
+    if not isinstance(cap_raw, dict) or not cap_raw.get("total_bytes"):
+        return {"ran": False, "reason": "no_capacity_info"}
+    total_b = int(cap_raw["total_bytes"])
+    used_b = int(cap_raw.get("used_bytes") or 0)
+    used_pct = round((used_b / total_b) * 100.0, 1) if total_b > 0 else 0.0
+    if used_pct < float(settings.auto_cleanup_trigger_percent):
+        return {"ran": False, "used_percent": used_pct, "trigger_percent": settings.auto_cleanup_trigger_percent}
+
+    from xgpu.identity.models import User, UserRole
+    from xgpu.notifications.service import dispatch_webhook_event
+    from xgpu.tenancy.models import PrincipalKind
+
+    admin_user = db.query(User).filter(User.role.in_([UserRole.SUPER_ADMIN, UserRole.ADMIN])).first()
+    sys_principal = Principal(
+        kind=PrincipalKind.USER,
+        actor_id="system:retention",
+        scopes=frozenset({"*"}),
+        user=admin_user,
+    )
+    # System-wide pass needs admin rights even if no admin row exists yet in minimal test DBs.
+    plan = find_stale_artifacts(
+        db,
+        sys_principal,
+        storage,
+        min_age_hours=float(settings.auto_cleanup_min_age_hours),
+        include_failed_jobs=True,
+        categories={"stale_logs", "failed_job_artifacts", "orphaned_catalog"},
+    )
+    keys = plan.pop("_keys")
+    deleted = storage.delete_keys(keys) if keys else 0
+    if deleted > 0:
+        invalidate_storage_cache(storage)
+
+    dispatch_webhook_event(
+        db,
+        "storage.alert",
+        {
+            "title": f"xGPU Storage Auto-Retention ({used_pct:.1f}% full)",
+            "message": f"Backing storage reached {used_pct:.1f}% (>= {settings.auto_cleanup_trigger_percent:.0f}%). "
+            f"Auto-cleanup removed {deleted} stale object(s) ({plan['total_bytes']:,} bytes).",
+            "used_percent": used_pct,
+            "deleted_count": deleted,
+            "reclaimed_bytes": plan["total_bytes"] if deleted else 0,
+        },
+    )
+    return {
+        "ran": True,
+        "used_percent": used_pct,
+        "deleted_count": deleted,
+        "reclaimed_bytes": plan["total_bytes"] if deleted else 0,
+    }
