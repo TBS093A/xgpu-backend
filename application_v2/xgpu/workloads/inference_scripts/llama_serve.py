@@ -158,12 +158,27 @@ def _find_llama_server():
     )
 
 
+def _is_primary_gguf(path):
+    low = os.path.basename(path).lower()
+    return not (re.search(r"-(\d{5})-of-\d{5}\.gguf$", low) and "-00001-of-" not in low)
+
+
+def _rank_gguf(path):
+    low = os.path.basename(path).lower()
+    priority = ("q4_k_m", "q5_k_m", "q4_k_s", "q6_k", "q8_0", "q4_0")
+    for idx, tag in enumerate(priority):
+        if tag in low:
+            return (idx, len(low), low)
+    return (len(priority), len(low), low)
+
+
 def _select_gguf_model(model_dir, preferred=None):
-    all_gguf = []
-    for root, _dirs, files in os.walk(model_dir):
-        for fname in sorted(files):
-            if fname.lower().endswith(".gguf"):
-                all_gguf.append(os.path.join(root, fname))
+    all_gguf = [
+        os.path.join(root, fname)
+        for root, _dirs, files in os.walk(model_dir)
+        for fname in sorted(files)
+        if fname.lower().endswith(".gguf")
+    ]
     if not all_gguf:
         raise RuntimeError(f"No .gguf file found in {model_dir}; pull a GGUF model repository for llama-cpp.")
     if preferred:
@@ -172,24 +187,8 @@ def _select_gguf_model(model_dir, preferred=None):
             if os.path.basename(path).lower() == want or path.lower().endswith(want):
                 return path
     non_proj = [p for p in all_gguf if "mmproj" not in os.path.basename(p).lower()] or all_gguf
-    primaries = [
-        p
-        for p in non_proj
-        if not (
-            re.search(r"-(\d{5})-of-\d{5}\.gguf$", os.path.basename(p).lower())
-            and "-00001-of-" not in os.path.basename(p).lower()
-        )
-    ] or non_proj
-    priority = ("q4_k_m", "q5_k_m", "q4_k_s", "q6_k", "q8_0", "q4_0")
-
-    def _rank(path):
-        low = os.path.basename(path).lower()
-        for idx, tag in enumerate(priority):
-            if tag in low:
-                return (idx, len(low), low)
-        return (len(priority), len(low), low)
-
-    return min(primaries, key=_rank)
+    primaries = [p for p in non_proj if _is_primary_gguf(p)] or non_proj
+    return min(primaries, key=_rank_gguf)
 
 
 def _free_local_port():
@@ -273,6 +272,80 @@ def _merge_llama_timings(llama_timings, base_metrics):
     return {"usage": u, "timings": t}
 
 
+def _answer_llama_sync(req, started_at):
+    with urllib.request.urlopen(req, timeout=300.0) as resp:
+        parsed = json.loads(resp.read().decode("utf-8"))
+    finished_at = time.perf_counter()
+    text = ((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    usage = parsed.get("usage") or {}
+    metrics = _merge_llama_timings(
+        parsed.get("timings"),
+        _build_generation_metrics(
+            usage.get("prompt_tokens", 0),
+            usage.get("completion_tokens", 0),
+            started_at,
+            None,
+            finished_at,
+            _peak_vram_mb(),
+        ),
+    )
+    return {"text": text, "runtime": "llama-cpp", **metrics}
+
+
+def _parse_sse_chunk(raw_line):
+    line = raw_line.decode("utf-8", errors="replace").strip()
+    if not line.startswith("data:"):
+        return None, False
+    chunk_str = line[5:].strip()
+    if chunk_str == "[DONE]":
+        return None, True
+    try:
+        return json.loads(chunk_str), False
+    except Exception:
+        return None, False
+
+
+def _answer_llama_stream(req, name, started_at):
+    parts, first_token_at, cancelled, usage, llama_timings = [], None, False, {}, None
+    with urllib.request.urlopen(req, timeout=300.0) as resp:
+        for raw_line in resp:
+            if _is_cancelled(name):
+                cancelled = True
+                break
+            obj, is_done = _parse_sse_chunk(raw_line)
+            if is_done:
+                break
+            if not isinstance(obj, dict):
+                continue
+            if isinstance(obj.get("usage"), dict):
+                usage = obj["usage"]
+            if isinstance(obj.get("timings"), dict):
+                llama_timings = obj["timings"]
+            delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
+            if delta:
+                first_token_at = first_token_at or time.perf_counter()
+                parts.append(delta)
+                _append_chunk(name, [delta], done=False)
+    finished_at = time.perf_counter()
+    text = "".join(parts)
+    metrics = _merge_llama_timings(
+        llama_timings,
+        _build_generation_metrics(
+            usage.get("prompt_tokens", 0),
+            usage.get("completion_tokens") or len(text.split()),
+            started_at,
+            first_token_at,
+            finished_at,
+            _peak_vram_mb(),
+        ),
+    )
+    _append_chunk(name, [], done=True, error="Client disconnected" if cancelled else None)
+    out = {"text": text, "runtime": "llama-cpp", **metrics}
+    if cancelled:
+        out["cancelled"] = True
+    return out
+
+
 def _answer_llama_cpp(engine, data, name):
     url = engine["url"]
     if args["task"] == "embeddings":
@@ -299,69 +372,7 @@ def _answer_llama_cpp(engine, data, name):
         headers={"Content-Type": "application/json"},
     )
     started_at = time.perf_counter()
-    if not stream:
-        with urllib.request.urlopen(req, timeout=300.0) as resp:
-            parsed = json.loads(resp.read().decode("utf-8"))
-        finished_at = time.perf_counter()
-        text = ((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        usage = parsed.get("usage") or {}
-        metrics = _merge_llama_timings(
-            parsed.get("timings"),
-            _build_generation_metrics(
-                usage.get("prompt_tokens", 0),
-                usage.get("completion_tokens", 0),
-                started_at,
-                None,
-                finished_at,
-                _peak_vram_mb(),
-            ),
-        )
-        return {"text": text, "runtime": "llama-cpp", **metrics}
-
-    parts, first_token_at, cancelled, usage, llama_timings = [], None, False, {}, None
-    with urllib.request.urlopen(req, timeout=300.0) as resp:
-        for raw_line in resp:
-            if _is_cancelled(name):
-                cancelled = True
-                break
-            line = raw_line.decode("utf-8", errors="replace").strip()
-            if not line.startswith("data:"):
-                continue
-            chunk_str = line[5:].strip()
-            if chunk_str == "[DONE]":
-                break
-            try:
-                obj = json.loads(chunk_str)
-            except Exception:
-                continue
-            if isinstance(obj.get("usage"), dict):
-                usage = obj["usage"]
-            if isinstance(obj.get("timings"), dict):
-                llama_timings = obj["timings"]
-            delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
-            if delta:
-                if first_token_at is None:
-                    first_token_at = time.perf_counter()
-                parts.append(delta)
-                _append_chunk(name, [delta], done=False)
-    finished_at = time.perf_counter()
-    text = "".join(parts)
-    metrics = _merge_llama_timings(
-        llama_timings,
-        _build_generation_metrics(
-            usage.get("prompt_tokens", 0),
-            usage.get("completion_tokens") or len(text.split()),
-            started_at,
-            first_token_at,
-            finished_at,
-            _peak_vram_mb(),
-        ),
-    )
-    _append_chunk(name, [], done=True, error="Client disconnected" if cancelled else None)
-    out = {"text": text, "runtime": "llama-cpp", **metrics}
-    if cancelled:
-        out["cancelled"] = True
-    return out
+    return _answer_llama_stream(req, name, started_at) if stream else _answer_llama_sync(req, started_at)
 
 
 def _start_engine():

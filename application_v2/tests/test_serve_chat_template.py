@@ -30,7 +30,7 @@ HELPERS = {
     "_count_tokens",
     "_build_generation_metrics",
 }
-LLAMA_HELPERS = {"_select_gguf_model", "_merge_llama_timings"}
+LLAMA_HELPERS = {"_is_primary_gguf", "_rank_gguf", "_select_gguf_model", "_merge_llama_timings"}
 CONSTANTS = {"MAX_NEW_TOKENS", "DEFAULT_NEW_TOKENS", "AUTO_QUANT_VRAM_RATIO"}
 
 
