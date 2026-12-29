@@ -259,7 +259,7 @@ def test_blender_synthetic_compresses_inline_script_under_windows_32kb_limit():
     params = BlenderSyntheticParams(model_id=1, images=10, images_per_task=10, device="AUTO")
     cmd = BlenderSynthetic().build_command(params, 0, 9)
     expr = cmd[cmd.index("--python-expr") + 1]
-    assert len(expr) < 12_000  # well below Windows CreateProcessW 32,767 char ceiling
+    assert len(expr) < 16_000  # well below Windows CreateProcessW 32,767 char ceiling
     ast.parse(expr)
 
 

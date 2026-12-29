@@ -124,6 +124,7 @@ height = round(scene.render.resolution_y * scene.render.resolution_percentage / 
 SEGMENTATION = bool(args.get("segmentation"))
 PASSES = f"{OUT}/passes"
 passes_slot = None
+passes_node = None
 if SEGMENTATION:
     # Object index (id = position in ``objects`` + 1) and depth, written by the compositor
     # into one float EXR per image next to the rendered picture: R = id, G = depth.
@@ -135,22 +136,44 @@ if SEGMENTATION:
     layer = bpy.context.view_layer
     layer.use_pass_z = True
     layer.use_pass_object_index = True
-    scene.use_nodes = True
-    tree = scene.node_tree
+    if hasattr(scene, "compositing_node_group"):  # Blender 5.0+
+        tree = scene.compositing_node_group or bpy.data.node_groups.new("Compositor", "CompositorNodeTree")
+        scene.compositing_node_group = tree
+        out_type, out_id = "GROUP_OUTPUT", "NodeGroupOutput"
+    else:  # Blender 4.x
+        scene.use_nodes = True
+        tree = scene.node_tree
+        out_type, out_id = "COMPOSITE", "CompositorNodeComposite"
     layers = next((n for n in tree.nodes if n.type == "R_LAYERS"), None) or tree.nodes.new("CompositorNodeRLayers")
-    if not any(n.type == "COMPOSITE" for n in tree.nodes):
-        tree.links.new(layers.outputs["Image"], tree.nodes.new("CompositorNodeComposite").inputs["Image"])
+    if not any(n.type == out_type for n in tree.nodes):
+        if out_type == "GROUP_OUTPUT" and not any(
+            getattr(it, "name", None) == "Image" and getattr(it, "in_out", None) == "OUTPUT"
+            for it in getattr(tree.interface, "items_tree", ())
+        ):
+            tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        tree.links.new(layers.outputs["Image"], tree.nodes.new(out_id).inputs["Image"])
     combine = tree.nodes.new("CompositorNodeCombineColor")
     combine.mode = "RGB"
     tree.links.new(layers.outputs["IndexOB"], combine.inputs["Red"])
     tree.links.new(layers.outputs["Depth"], combine.inputs["Green"])
     passes_out = tree.nodes.new("CompositorNodeOutputFile")
-    passes_out.base_path = PASSES
+    if hasattr(passes_out.format, "media_type"):
+        passes_out.format.media_type = "IMAGE"
     passes_out.format.file_format = "OPEN_EXR"
     passes_out.format.color_depth = "32"
     passes_out.format.exr_codec = "ZIP"
-    tree.links.new(combine.outputs["Image"], passes_out.inputs[0])
-    passes_slot = passes_out.file_slots[0]
+    if hasattr(passes_out, "file_output_items"):  # Blender 5.0+
+        os.makedirs(PASSES, exist_ok=True)
+        passes_out.directory = PASSES
+        passes_out.file_output_items.clear()
+        passes_out.file_output_items.new("RGBA", "")
+        tree.links.new(combine.outputs["Image"], passes_out.inputs[0])
+        passes_node = passes_out
+    else:  # Blender 4.x
+        os.makedirs(PASSES, exist_ok=True)
+        passes_out.base_path = PASSES
+        tree.links.new(combine.outputs["Image"], passes_out.inputs[0])
+        passes_slot = passes_out.file_slots[0]
 
 
 poses = {o.name: o.matrix_world.copy() for o in objects}  # as modelled; yaw is applied on top
@@ -405,14 +428,24 @@ for index in range(start, end + 1):
     pose = place(random.Random(args["seed"] * 1_000_003 + index), index)
     name = f"img_{index:06d}"
     scene.render.filepath = f"{OUT}/images/{name}.png"
-    if passes_slot is not None:
-        passes_slot.path = f"{name}_"  # the compositor appends the frame number
+    if passes_node is not None:
+        passes_node.file_name = f"{name}_"  # Blender 5.0+ appends the frame number
+    elif passes_slot is not None:
+        passes_slot.path = f"{name}_"  # Blender 4.x appends the frame number
     bpy.ops.render.render(write_still=True)
     record = {"id": index, "file_name": f"images/{name}.png", "width": width, "height": height, "xgpu": pose}
     ids = depth = None
-    if passes_slot is not None:
+    if passes_node is not None or passes_slot is not None:
         passes = f"{PASSES}/{name}.exr"
-        os.replace(f"{PASSES}/{name}_{scene.frame_current:04d}.exr", passes)
+        expected = f"{PASSES}/{name}_{scene.frame_current:04d}.exr"
+        if not os.path.exists(expected) and os.path.isdir(PASSES):
+            found_exr = next(
+                (f for f in sorted(os.listdir(PASSES)) if f.startswith(f"{name}_") and f.endswith(".exr")),
+                None,
+            )
+            if found_exr:
+                expected = f"{PASSES}/{found_exr}"
+        os.replace(expected, passes)
         record["xgpu"]["passes"] = f"passes/{name}.exr"
         ids, depth = read_passes(passes)
     images.append(record)

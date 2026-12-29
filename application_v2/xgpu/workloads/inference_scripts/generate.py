@@ -106,6 +106,13 @@ def load_pipeline(target, dtype):
     return AutoPipelineForText2Image.from_pretrained(args["model"], torch_dtype=dtype, local_files_only=True)
 
 
+def _call_vae_opt(pipe, vae_method, pipe_method):
+    vae = getattr(pipe, "vae", None)
+    fn = getattr(vae, vae_method, None) or getattr(pipe, pipe_method, None)
+    if callable(fn):
+        fn()
+
+
 def _configure_memory(pipe, target, dtype):
     use_offload = _should_use_cpu_offload(target, args["model"])
     if use_offload and hasattr(pipe, "enable_model_cpu_offload"):
@@ -121,10 +128,9 @@ def _configure_memory(pipe, target, dtype):
                 pass
         if hasattr(pipe, "enable_attention_slicing"):
             pipe.enable_attention_slicing()
-        if hasattr(pipe, "enable_vae_slicing"):
-            pipe.enable_vae_slicing()
-        if max(int(args.get("width", 512)), int(args.get("height", 512))) >= 768 and hasattr(pipe, "enable_vae_tiling"):
-            pipe.enable_vae_tiling()
+        _call_vae_opt(pipe, "enable_slicing", "enable_vae_slicing")
+        if max(int(args.get("width", 512)), int(args.get("height", 512))) >= 768:
+            _call_vae_opt(pipe, "enable_tiling", "enable_vae_tiling")
     pipe.set_progress_bar_config(disable=True)
     return pipe
 

@@ -112,7 +112,7 @@ def blender_command(params: BlenderSceneParams, python: str | None, args: list[s
     if python:
         expr_parts.append(python)
     if expr_parts:
-        command += ["--python-expr", "\n".join(expr_parts)]
+        command += ["--python-exit-code", "1", "--python-expr", "\n".join(expr_parts)]
     command += [*args]
     if params.engine == RenderEngine.CYCLES and params.device != RenderDevice.AUTO:
         command += ["--", "--cycles-device", params.device.value]
