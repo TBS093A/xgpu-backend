@@ -15,9 +15,9 @@ from xgpu.auth.principal import Principal
 from xgpu.clock import utcnow
 from xgpu.db import get_db
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
-from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion
+from xgpu.experiments.models import Experiment, ExperimentRun, ModelFamily, ModelStage, ModelVersion, RunMetric
 from xgpu.experiments.reproducibility import ArtifactUnavailableError, RunManifest, build_clone_spec
-from xgpu.tenancy.service import require_project_access
+from xgpu.tenancy.service import readable_project_ids, require_project_access
 
 router = APIRouter(tags=["experiments"])
 _metric_sink = PostgresMetricSink()
@@ -76,6 +76,67 @@ class ModelPromoteIn(BaseModel):
 
 
 # --- Experiments & Runs (M01, M02, M04) ---------------------------------------------------------
+
+
+def _authorized_experiment_project_ids(db: Session, principal: Principal, project_id: int | None) -> set[int]:
+    if project_id is not None:
+        require_project_access(db, principal, project_id, write=False)
+        return {project_id}
+    if principal.project_id is not None:
+        require_project_access(db, principal, principal.project_id, write=False)
+        return {principal.project_id}
+    if principal.user is not None:
+        return readable_project_ids(db, principal.user)
+    return set()
+
+
+@router.get("/experiments/v1/experiments")
+def list_experiments(
+    project_id: int | None = None,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    """List Experiments across accessible projects with run counts and latest activity."""
+    allowed = _authorized_experiment_project_ids(db, principal, project_id)
+    if not allowed:
+        return {"experiments": []}
+    exps = (
+        db.query(Experiment)
+        .filter(Experiment.project_id.in_(sorted(allowed)))
+        .order_by(Experiment.created_at.desc())
+        .all()
+    )
+    exp_ids = [e.id for e in exps]
+    stats_by_exp: dict[str, tuple[int, Any]] = {}
+    if exp_ids:
+        rows = (
+            db.query(
+                ExperimentRun.experiment_id,
+                func.count(ExperimentRun.id),
+                func.max(ExperimentRun.created_at),
+            )
+            .filter(ExperimentRun.experiment_id.in_(exp_ids))
+            .group_by(ExperimentRun.experiment_id)
+            .all()
+        )
+        stats_by_exp = {eid: (int(cnt), latest) for eid, cnt, latest in rows}
+    return {
+        "experiments": [
+            {
+                "id": e.id,
+                "project_id": e.project_id,
+                "name": e.name,
+                "description": e.description,
+                "tags": e.tags or [],
+                "run_count": stats_by_exp.get(e.id, (0, None))[0],
+                "latest_run_at": (
+                    stats_by_exp[e.id][1].isoformat() if e.id in stats_by_exp and stats_by_exp[e.id][1] else None
+                ),
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in exps
+        ]
+    }
 
 
 @router.post("/experiments/v1/experiments", status_code=201)
@@ -200,6 +261,99 @@ def compare_experiment_runs(
             }
         )
     return {"experiment_id": exp.id, "runs": matched}
+
+
+@router.get("/experiments/v1/experiments/{experiment_id}/series")
+def compare_experiment_metric_series(
+    experiment_id: str,
+    metric: str | None = None,
+    run_ids: str | None = None,
+    max_points: int = 300,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    """Fetch metric curves for multiple Runs in an Experiment for side-by-side overlay plotting."""
+    exp = db.get(Experiment, experiment_id)
+    if exp is None:
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    require_project_access(db, principal, exp.project_id, write=False)
+
+    q = db.query(ExperimentRun).filter(ExperimentRun.experiment_id == exp.id)
+    if run_ids:
+        wanted = [item.strip() for item in run_ids.split(",") if item.strip()]
+        if wanted:
+            q = q.filter(ExperimentRun.id.in_(wanted))
+    runs = q.order_by(ExperimentRun.created_at.asc()).all()
+    all_run_ids = [r.id for r in runs]
+
+    available_metrics: list[str] = []
+    if all_run_ids:
+        metric_rows = (
+            db.query(RunMetric.name)
+            .filter(RunMetric.run_id.in_(all_run_ids))
+            .distinct()
+            .order_by(RunMetric.name.asc())
+            .all()
+        )
+        available_metrics = [row[0] for row in metric_rows]
+
+    selected_metric = metric or (available_metrics[0] if available_metrics else None)
+    series_runs = []
+    if selected_metric:
+        for r in runs:
+            series = _metric_sink.query_series(
+                db,
+                run_id=r.id,
+                name=selected_metric,
+                max_points=max(10, min(int(max_points), 2000)),
+            )
+            if series["points"]:
+                series_runs.append(
+                    {
+                        "run_id": r.id,
+                        "run_name": r.name,
+                        "status": r.status,
+                        "params": r.params or {},
+                        "summary_metrics": r.summary_metrics or {},
+                        "total_points": series["total_points"],
+                        "downsampled": series["downsampled"],
+                        "points": series["points"],
+                    }
+                )
+    return {
+        "experiment_id": exp.id,
+        "metric": selected_metric,
+        "available_metrics": available_metrics,
+        "runs": series_runs,
+    }
+
+
+@router.delete("/experiments/v1/experiments/{experiment_id}", status_code=204)
+def delete_experiment(
+    experiment_id: str,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    exp = db.get(Experiment, experiment_id)
+    if exp is None:
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    require_project_access(db, principal, exp.project_id, write=True)
+    db.delete(exp)
+    db.commit()
+
+
+@router.delete("/experiments/v1/runs/{run_id}", status_code=204)
+def delete_run(
+    run_id: str,
+    principal: Principal = Depends(require_principal()),
+    db: Session = Depends(get_db),
+):
+    run = db.get(ExperimentRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    require_project_access(db, principal, run.project_id, write=True)
+    db.delete(run)
+    db.commit()
 
 
 @router.post("/experiments/v1/runs/{run_id}/metrics", status_code=201)

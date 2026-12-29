@@ -313,10 +313,13 @@ def report_progress(db: Session, attempt: Attempt, progress: float | None, log_l
         task.progress = progress
     masked_lines: list[str] | None = None
     if log_lines:
+        from xgpu.experiments.auto_log import ingest_job_log_metrics
+
         secrets = _job_secret_values(db, task.job)
         masked_lines = [mask_text(str(line), secrets) or "" for line in log_lines] if secrets else [str(line) for line in log_lines]
         lines = (attempt.log_tail.splitlines() if attempt.log_tail else []) + masked_lines
         attempt.log_tail = "\n".join(lines[-LOG_TAIL_LINES:])
+        ingest_job_log_metrics(db, job=task.job, rank=int(task.rank or 0), lines=masked_lines)
     if progress is not None or masked_lines:
         emit(
             db,
@@ -599,6 +602,9 @@ def cancel_job(db: Session, job: Job, now: datetime) -> None:
     transition(job, JobStatus.CANCELLED)
     job.finished_at = now
     _release_job_reservations(db, job, now)
+    from xgpu.experiments.auto_log import sync_job_run_status
+
+    sync_job_run_status(db, job=job)
     emit(db, job_topic(job.id), "job.cancelled", job_id=job.id)
 
 
@@ -622,6 +628,9 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
         transition(job, JobStatus.FAILED)
         job.finished_at = now
         _release_job_reservations(db, job, now)
+        from xgpu.experiments.auto_log import sync_job_run_status
+
+        sync_job_run_status(db, job=job)
         emit(db, job_topic(job.id), "job.failed", job_id=job.id, error=job.error)
         return
     awaiting_verdict = any(task.verification == Verification.PENDING for task in work)
@@ -652,6 +661,9 @@ def aggregate_job(db: Session, storage: Storage, job: Job, now: datetime) -> Non
         transition(job, JobStatus.SUCCEEDED)
         job.finished_at = now
         _release_job_reservations(db, job, now)
+        from xgpu.experiments.auto_log import sync_job_run_status
+
+        sync_job_run_status(db, job=job)
         emit(db, job_topic(job.id), "job.succeeded", job_id=job.id, result=job.result)
         return
     if job.status == JobStatus.PENDING and any(status != TaskStatus.PENDING for status in statuses):
