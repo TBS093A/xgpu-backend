@@ -852,6 +852,22 @@ def _track_loading_progress(low=20.0, high=92.0):
     return _ctx()
 
 
+def _maybe_compile_model(pipe):
+    if not args.get("compile_model") or not torch.cuda.is_available():
+        return
+    try:
+        model = getattr(pipe, "model", None)
+        if model is None:
+            return
+        gen_cfg = getattr(model, "generation_config", None)
+        if gen_cfg is not None and hasattr(gen_cfg, "cache_implementation"):
+            gen_cfg.cache_implementation = "static"
+        model.forward = torch.compile(model.forward, mode="reduce-overhead", fullgraph=False)
+        print("Enabled static KV cache + torch.compile(mode='reduce-overhead')", flush=True)
+    except Exception as exc:
+        print(f"torch.compile skipped ({exc})", flush=True)
+
+
 def _build_engine():
     runtime = args.get("runtime", "simple-transformers")
     _emit_progress(5, f"Initializing {runtime} runtime")
@@ -878,7 +894,9 @@ def _build_engine():
         else:
             pipe_kwargs["device"] = target
         try:
-            res = ("transformers", pipeline(PIPELINES[args["task"]], **pipe_kwargs))
+            pipe = pipeline(PIPELINES[args["task"]], **pipe_kwargs)
+            _maybe_compile_model(pipe)
+            res = ("transformers", pipe)
             _emit_progress(96, "Finalizing transformers pipeline")
             return res
         except ValueError:

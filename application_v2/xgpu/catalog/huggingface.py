@@ -263,8 +263,9 @@ def _is_safe_path(rel_path: str) -> bool:
 
 
 def _matches_any(path: str, patterns: list[str] | tuple[str, ...]) -> bool:
-    basename = path.rsplit("/", 1)[-1]
-    return any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(basename, pat) for pat in patterns)
+    low_path = path.lower()
+    low_base = low_path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(low_path, pat.lower()) or fnmatch.fnmatch(low_base, pat.lower()) for pat in patterns)
 
 
 def select_repo_files(

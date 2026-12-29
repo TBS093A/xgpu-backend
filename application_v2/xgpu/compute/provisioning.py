@@ -31,10 +31,11 @@ _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,299}$")
 _TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED"})
 _MAX_LOG_LINES = 200
 
-INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg"})
+INSTALLABLE_TOOLS: frozenset[str] = frozenset({"blender", "ffmpeg", "llama-cpp"})
 TOOL_WORKLOAD_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "blender": ("blender-render", "blender-synthetic"),
     "ffmpeg": ("video-encode",),
+    "llama-cpp": ("inference-server",),
 }
 
 
@@ -84,7 +85,8 @@ def _validate_install_tools(tools: list[str]) -> list[str]:
             seen.add(tool)
             cleaned.append(tool)
     if not cleaned:
-        raise InvalidInputError("install_tools requires at least one tool name (blender, ffmpeg)")
+        allowed = ", ".join(sorted(INSTALLABLE_TOOLS))
+        raise InvalidInputError(f"install_tools requires at least one tool name ({allowed})")
     return cleaned
 
 

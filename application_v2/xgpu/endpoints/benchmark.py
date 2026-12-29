@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import math
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from xgpu.clock import utcnow
 from xgpu.compute.models import Server
@@ -19,6 +21,7 @@ from xgpu.endpoints.models import REQUEST_OPEN, EndpointRequest, InferenceEndpoi
 from xgpu.experiments.auto_log import ensure_experiment
 from xgpu.experiments.metrics_sink import MetricPoint, PostgresMetricSink
 from xgpu.experiments.models import Experiment, ExperimentRun
+from xgpu.experiments.reproducibility import RunManifest
 from xgpu.jobs.domain import ATTEMPT_ACTIVE
 from xgpu.jobs.models import Attempt, Task
 
@@ -113,8 +116,17 @@ def _format_gpu_label(server: Server) -> str:
     return "CPU / Unknown GPU"
 
 
+def _format_hardware_group(node_gpus: list[dict[str, Any]], compute_pools: list[str], is_cross_pool: bool) -> str:
+    nodes_summary = " + ".join(f"{entry['node']} ({entry['gpu']})" for entry in node_gpus)
+    if is_cross_pool:
+        return f"Cross-Pool → {nodes_summary}"
+    if len(compute_pools) == 1:
+        return f"Pool: {compute_pools[0]} → {nodes_summary}"
+    return nodes_summary
+
+
 def _collect_endpoint_hardware(db: Session, endpoint: InferenceEndpoint) -> dict[str, Any]:
-    """Snapshot the live compute nodes and GPU cards executing an endpoint's active replicas."""
+    """Snapshot live compute pools, nodes and GPU cards executing an endpoint's active replicas."""
     replica_ids = [job.id for job in endpoint_service.active_replicas(endpoint)]
     if not replica_ids:
         return {}
@@ -128,17 +140,62 @@ def _collect_endpoint_hardware(db: Session, endpoint: InferenceEndpoint) -> dict
     server_ids = sorted({int(r[0]) for r in rows if r[0] is not None})
     if not server_ids:
         return {}
-    servers = db.query(Server).filter(Server.id.in_(server_ids)).order_by(Server.name.asc()).all()
-    node_gpus = [{"node": s.name, "gpu": _format_gpu_label(s)} for s in servers]
+    servers = (
+        db.query(Server)
+        .options(joinedload(Server.pool))
+        .filter(Server.id.in_(server_ids))
+        .order_by(Server.name.asc())
+        .all()
+    )
+    node_gpus = [
+        {
+            "node": s.name,
+            "gpu": _format_gpu_label(s),
+            "pool_id": s.pool_id,
+            "pool_name": s.pool.name if s.pool is not None else None,
+        }
+        for s in servers
+    ]
     executor_nodes = [entry["node"] for entry in node_gpus]
     gpu_cards = list(dict.fromkeys(entry["gpu"] for entry in node_gpus))
-    hardware_group = " + ".join(f"{entry['node']} ({entry['gpu']})" for entry in node_gpus)
+    compute_pools = list(dict.fromkeys(entry["pool_name"] for entry in node_gpus if entry["pool_name"]))
+    has_unpooled = any(not entry["pool_name"] for entry in node_gpus)
+    is_cross_pool = len(compute_pools) > 1 or (len(compute_pools) == 1 and has_unpooled and len(node_gpus) > 1)
     return {
         "executor_nodes": executor_nodes,
         "gpu_cards": gpu_cards,
+        "compute_pools": compute_pools,
+        "is_cross_pool": is_cross_pool,
         "node_gpus": node_gpus,
-        "hardware_group": hardware_group,
+        "hardware_group": _format_hardware_group(node_gpus, compute_pools, is_cross_pool),
     }
+
+
+def _build_benchmark_manifest(params: dict[str, Any]) -> dict[str, Any]:
+    runtime = str(params.get("runtime") or "simple-transformers")
+    canonical = json.dumps(
+        {
+            "runtime": runtime,
+            "ai_model_id": params.get("ai_model_id"),
+            "quantization": params.get("quantization"),
+            "sharding_strategy": params.get("sharding_strategy"),
+            "nodes": params.get("nodes"),
+            "parallel_slots": params.get("parallel_slots"),
+            "context_length": params.get("context_length"),
+            "kv_cache_quant": params.get("kv_cache_quant"),
+        },
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return RunManifest(
+        git_sha="benchmark",
+        image_digest=f"xgpu-serving/{runtime}@sha256:{digest}",
+        lockfile_digest=f"sha256:{digest}",
+        framework=runtime,
+        cuda_version="auto",
+        driver_version="auto",
+        params=dict(params),
+    ).to_dict()
 
 
 def create_benchmark_run(
@@ -176,7 +233,7 @@ def create_benchmark_run(
     )[:128]
     tags = list(dict.fromkeys(["benchmark", "stress-test", sharding, f"c{config.concurrency}"]))
     hardware = _collect_endpoint_hardware(db, endpoint)
-    params = {
+    params: dict[str, Any] = {
         "endpoint_id": endpoint.id,
         "endpoint_name": endpoint.name,
         "ai_model_id": ep_params.get("ai_model_id"),
@@ -190,6 +247,9 @@ def create_benchmark_run(
         "stream": config.stream,
         **hardware,
     }
+    for opt_key in ("parallel_slots", "context_length", "kv_cache_quant", "compile_model"):
+        if ep_params.get(opt_key) is not None:
+            params[opt_key] = ep_params[opt_key]
     run = ExperimentRun(
         experiment_id=exp.id,
         project_id=exp.project_id,
@@ -199,6 +259,7 @@ def create_benchmark_run(
         tags=tags,
         params=params,
         summary_metrics={"completed_requests": 0, "total_requests": config.total_requests},
+        manifest=_build_benchmark_manifest(params),
     )
     db.add(run)
     db.flush()
@@ -253,7 +314,10 @@ def _finalize_run_in_db(run_id: str | None, summary: dict[str, Any], *, endpoint
             if ep is not None:
                 hw = _collect_endpoint_hardware(db, ep)
                 if hw:
-                    run.params = {**(run.params or {}), **hw}
+                    merged_params = {**(run.params or {}), **hw}
+                    run.params = merged_params
+                    if isinstance(run.manifest, dict):
+                        run.manifest = {**run.manifest, "params": merged_params}
         numeric_summary = {
             k: v
             for k, v in summary.items()

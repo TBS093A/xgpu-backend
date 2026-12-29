@@ -273,24 +273,101 @@ def test_list_experiments_multi_run_series_and_auto_log_from_job_metrics(api):
     assert client.delete(f"/experiments/v1/runs/{r2['id']}", headers=alice).status_code == 204
     assert client.get("/experiments/v1/experiments", headers=alice).json()["experiments"][0]["run_count"] == 1
 
-    # Model Registry family list & delete (server-backed ResourceList parity)
+    # Model Registry family list (enriched with promotion_history + source_run), 1-click deploy & delete
     fam = client.post(
         "/models/v1/families",
-        json={"project_id": proj_id, "name": "qwen-bench-family", "framework": "pytorch"},
+        json={"project_id": proj_id, "name": "qwen-bench-family", "framework": "llama-cpp", "model_card": "## Qwen\nFast GGUF."},
+        headers=alice,
+    ).json()
+    mv_resp = client.post(
+        f"/models/v1/families/{fam['id']}/versions",
+        json={
+            "artifact_uri": "s3://xgpu/models/qwen/v1",
+            "artifact_digest": "sha256:" + "a" * 64,
+            "source_run_id": r1["id"],
+        },
         headers=alice,
     ).json()
     client.post(
-        f"/models/v1/families/{fam['id']}/versions",
-        json={"artifact_uri": "s3://xgpu/models/qwen/v1", "artifact_digest": "sha256:" + "a" * 64},
+        f"/models/v1/versions/{mv_resp['id']}/promote",
+        json={"stage": "PRODUCTION", "alias": "fast", "note": "verified"},
         headers=alice,
     )
     fams = client.get("/models/v1/families", headers=alice)
     assert fams.status_code == 200
-    assert len(fams.json()["families"]) == 1
-    assert fams.json()["families"][0]["version_count"] == 1
+    fam_item = fams.json()["families"][0]
+    assert fam_item["version_count"] == 1
+    ver_item = fam_item["versions"][0]
+    assert len(ver_item["promotion_history"]) == 1
+    assert ver_item["source_run"]["id"] == r1["id"]
+    assert ver_item["source_run"]["summary_metrics"]["tokens_per_second"] == 36.8
+
+    # 1-click deploy from ModelVersion -> creates InferenceEndpoint + canary revision
+    ai_model = api.ai_model(alice, {"qwen-q4_k_m.gguf": b"gguf"}, name="Qwen GGUF", project_id=proj_id)
+    dep = client.post(
+        f"/models/v1/versions/{mv_resp['id']}/deploy",
+        json={"ai_model_id": ai_model["id"], "runtime": "llama-cpp", "parallel_slots": 4, "min_replicas": 0},
+        headers=alice,
+    )
+    assert dep.status_code == 201, dep.text
+    dep_body = dep.json()
+    assert dep_body["mode"] == "new_endpoint"
+    assert dep_body["revision_number"] == 1
+
+    dep_canary = client.post(
+        f"/models/v1/versions/{mv_resp['id']}/deploy",
+        json={
+            "target_endpoint_id": dep_body["endpoint_id"],
+            "ai_model_id": ai_model["id"],
+            "runtime": "llama-cpp",
+            "parallel_slots": 8,
+        },
+        headers=alice,
+    )
+    assert dep_canary.status_code == 201, dep_canary.text
+    assert dep_canary.json()["mode"] == "canary_revision"
+    assert dep_canary.json()["revision_number"] == 2
+
     assert client.get("/models/v1/families", headers=bob).json()["families"] == []
     assert client.delete(f"/models/v1/families/{fam['id']}", headers=alice).status_code == 204
     assert client.get("/models/v1/families", headers=alice).json()["families"] == []
+
+
+def test_benchmark_hardware_grouping_pool_vs_cross_pool_and_case_insensitive_hf_filter():
+    from xgpu.catalog.huggingface import HfFileEntry, select_repo_files
+    from xgpu.endpoints.benchmark import _build_benchmark_manifest, _format_hardware_group
+
+    single_pool = _format_hardware_group(
+        [
+            {"node": "win-001", "gpu": "RTX A2000", "pool_name": "lab-pool"},
+            {"node": "win-000", "gpu": "GTX 960M", "pool_name": "lab-pool"},
+        ],
+        ["lab-pool"],
+        False,
+    )
+    assert single_pool == "Pool: lab-pool → win-001 (RTX A2000) + win-000 (GTX 960M)"
+
+    cross_pool = _format_hardware_group(
+        [
+            {"node": "win-001", "gpu": "RTX A2000", "pool_name": "pool-a"},
+            {"node": "lin-002", "gpu": "RTX 4090", "pool_name": "pool-b"},
+        ],
+        ["pool-a", "pool-b"],
+        True,
+    )
+    assert cross_pool == "Cross-Pool → win-001 (RTX A2000) + lin-002 (RTX 4090)"
+
+    manifest = _build_benchmark_manifest({"runtime": "llama-cpp", "ai_model_id": 5, "parallel_slots": 4})
+    assert manifest["framework"] == "llama-cpp"
+    assert "@sha256:" in manifest["image_digest"]
+
+    entries = [
+        HfFileEntry("README.md", 100),
+        HfFileEntry("Qwen2.5-1.5B-Instruct-Q4_K_M.gguf", 1000),
+        HfFileEntry("Qwen2.5-1.5B-Instruct-Q8_0.gguf", 2000),
+    ]
+    picked = select_repo_files(entries, allow_patterns=["*q4_k_m.gguf"])
+    assert [e.path for e in picked] == ["Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"]
 
 
 def test_parse_metric_lines_and_benchmark_summary_math():

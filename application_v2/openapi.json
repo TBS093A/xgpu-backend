@@ -4921,6 +4921,104 @@
     "title": "MetricPointIn",
     "type": "object"
    },
+   "ModelDeployIn": {
+    "properties": {
+     "ai_model_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ai Model Id"
+     },
+     "context_length": {
+      "default": 4096,
+      "maximum": 131072.0,
+      "minimum": 512.0,
+      "title": "Context Length",
+      "type": "integer"
+     },
+     "device": {
+      "default": "CUDA",
+      "maxLength": 16,
+      "title": "Device",
+      "type": "string"
+     },
+     "endpoint_name": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Endpoint Name"
+     },
+     "kv_cache_quant": {
+      "default": "q8_0",
+      "maxLength": 16,
+      "title": "Kv Cache Quant",
+      "type": "string"
+     },
+     "max_replicas": {
+      "default": 1,
+      "maximum": 10.0,
+      "minimum": 1.0,
+      "title": "Max Replicas",
+      "type": "integer"
+     },
+     "min_replicas": {
+      "default": 1,
+      "maximum": 10.0,
+      "minimum": 0.0,
+      "title": "Min Replicas",
+      "type": "integer"
+     },
+     "parallel_slots": {
+      "default": 4,
+      "maximum": 32.0,
+      "minimum": 1.0,
+      "title": "Parallel Slots",
+      "type": "integer"
+     },
+     "quantization": {
+      "default": "auto",
+      "maxLength": 16,
+      "title": "Quantization",
+      "type": "string"
+     },
+     "runtime": {
+      "default": "simple-transformers",
+      "maxLength": 64,
+      "title": "Runtime",
+      "type": "string"
+     },
+     "target_endpoint_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Endpoint Id"
+     },
+     "task": {
+      "default": "text-generation",
+      "maxLength": 64,
+      "title": "Task",
+      "type": "string"
+     }
+    },
+    "title": "ModelDeployIn",
+    "type": "object"
+   },
    "ModelFamilyCreateIn": {
     "properties": {
      "framework": {
@@ -17992,7 +18090,7 @@
   },
   "/models/v1/families": {
    "get": {
-    "description": "List ModelFamilies across accessible projects including their immutable versions.",
+    "description": "List ModelFamilies across accessible projects including immutable versions, promotion history & run metrics.",
     "operationId": "list_model_families_models_v1_families_get",
     "parameters": [
      {
@@ -18176,6 +18274,62 @@
      }
     ],
     "summary": "Register Model Version",
+    "tags": [
+     "experiments"
+    ]
+   }
+  },
+  "/models/v1/versions/{version_id}/deploy": {
+   "post": {
+    "description": "Deploy a registered ModelVersion as a new InferenceEndpoint or a canary EndpointRevision.",
+    "operationId": "deploy_model_version_models_v1_versions__version_id__deploy_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "version_id",
+      "required": true,
+      "schema": {
+       "title": "Version Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ModelDeployIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Deploy Model Version",
     "tags": [
      "experiments"
     ]
