@@ -96,8 +96,9 @@ class BlenderRender(BlenderWorkload):
         if params.preview_glb:
             export_expr = (
                 "import os, bpy\n"
-                f"os.makedirs({WORK_OUT!r}, exist_ok=True)\n"
-                f"bpy.ops.export_scene.gltf(filepath={f'{WORK_OUT}/preview.glb'!r}, export_format='GLB')\n"
+                "out_dir = os.path.join(os.environ.get('XGPU_WORK_ROOT') or '/work', 'out')\n"
+                "os.makedirs(out_dir, exist_ok=True)\n"
+                "bpy.ops.export_scene.gltf(filepath=os.path.join(out_dir, 'preview.glb'), export_format='GLB')\n"
                 "print('Fra:1', flush=True)"
             )
             return ["blender", "-b", f"{WORK_IN}/scene.blend", "--python-exit-code", "1", "--python-expr", export_expr]
