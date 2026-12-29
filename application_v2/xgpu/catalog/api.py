@@ -217,6 +217,7 @@ def generate_model_preview(
         )
     except WorkloadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    db.commit()
     return ModelPreviewJobSchema(job_id=job.id, status=job.status.value, model_id=model.id)
 
 

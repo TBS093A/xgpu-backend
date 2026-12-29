@@ -99,11 +99,14 @@ def test_3d_model_preview_glb_endpoint_and_blender52_synthetic_socket(client, ap
     before = client.get(f"/3d/models/{blend['id']}", headers=alice).json()
     assert before["preview_url"] is None
 
-    # POST /3d/models/{id}/preview submits a fast blender-render preview_glb=True job
+    # POST /3d/models/{id}/preview submits and commits a fast blender-render preview_glb=True job
     resp = client.post(f"/3d/models/{blend['id']}/preview", headers=alice)
     assert resp.status_code == 202, resp.text
     assert resp.json()["model_id"] == blend["id"]
-    assert resp.json()["job_id"]
+    preview_job_id = resp.json()["job_id"]
+    assert preview_job_id
+    fetched_job = client.get(f"/jobs/{preview_job_id}", headers=alice)
+    assert fetched_job.status_code == 200, fetched_job.text
 
     # Command uses export_scene.gltf with --python-exit-code 1 and CPU requirement
     params = BlenderRenderParams(model_id=blend["id"], preview_glb=True)
