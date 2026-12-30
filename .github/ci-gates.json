@@ -14,6 +14,7 @@
     ["iac", "IaC scan (Trivy config)"],
     ["sca-fs", "SCA dependencies (Trivy fs)"],
     ["sca-image", "Image scan (Trivy image)"],
+    ["openapi-compat", "OpenAPI backwards compatibility (oasdiff)"],
     ["api-contract", "API calls vs backend openapi.json"]
   ],
   "delivery": [
@@ -22,5 +23,5 @@
     ["tag", "Release tag"],
     ["deploy", "Deploy (helm-charts bump, ArgoCD)"]
   ],
-  "optional": ["api-contract", "ci-policy", "coverage", "iac", "layers", "lint", "plugin-manifests", "shared-ci", "ui-e2e", "unit-tests"]
+  "optional": ["api-contract", "ci-policy", "coverage", "iac", "layers", "lint", "openapi-compat", "plugin-manifests", "shared-ci", "ui-e2e", "unit-tests"]
 }
