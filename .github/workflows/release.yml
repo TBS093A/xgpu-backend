@@ -205,7 +205,6 @@ jobs:
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cosign sign --yes "$IMAGE@$DIGEST"
-          docker logout ghcr.io > /dev/null 2>&1 || true
 
       - name: Attest SLSA build provenance for container image
         if: steps.version.outputs.skip == 'false' && steps.push.outputs.digest != ''
