@@ -201,3 +201,45 @@ def test_plugin_install_is_admin_only_and_reports_source_errors(api):
     assert failed.status_code == 502 and "unreachable" in failed.json()["detail"]
     missing = api.client.post("/plugins/install", json={"repo": "acme/xgpu-plugin-echo"}, headers=root)
     assert missing.status_code == 422
+
+
+def test_plugin_install_and_health_check_auto_discover_verified_service_url(api):
+    """1-click install discovers matching internal plugin services via `/health` (`plugin_id` verified)."""
+    from xgpu.plugins.transport import FakePluginTransport, PluginHealthResult
+
+    transport = FakePluginTransport()
+    # Unrelated service on another URL must be ignored; only exact plugin_id match is accepted
+    transport.health_overrides["http://xgpu-plugin-echo:8000"] = PluginHealthResult(
+        healthy=True, status_code=200, detail="ok", version="1.0.0", plugin_id="xgpu-echo"
+    )
+    api.client.app.state.plugin_transport = transport
+    api.client.app.state.plugin_source = _Source([_release("1.0.0", ref="v1.0.0")])
+    root = api.login("root", "root-password")
+
+    [entry] = api.client.get("/plugins/available", headers=root).json()["items"]
+    assert entry["detected_base_url"] == "http://xgpu-plugin-echo:8000"
+    assert entry["installed_base_url"] is None
+
+    # Install WITHOUT typing base_url -> auto-discovers and verifies health immediately
+    installed = api.client.post("/plugins/install", json={"repo": "acme/xgpu-plugin-echo"}, headers=root)
+    assert installed.status_code == 201, installed.text
+    body = installed.json()
+    assert body["base_url"] == "http://xgpu-plugin-echo:8000"
+    assert body["health_status"] == "HEALTHY"
+
+    # Also verify healing a legacy plugin registered with base_url=None on health-check
+    legacy = _manifest("1.0.0")
+    legacy["id"] = "xgpu-legacy"
+    legacy["tool_namespace"] = "legacy"
+    legacy["scopes"] = ["legacy:read"]
+    legacy["capabilities"] = []
+    legacy["operations"] = []
+    transport.health_overrides["http://xgpu-plugin-legacy:8000"] = PluginHealthResult(
+        healthy=True, status_code=200, detail="ok", version="1.0.0", plugin_id="xgpu-legacy"
+    )
+    reg = api.client.post("/plugins/register", json={"manifest": legacy}, headers=root)
+    assert reg.status_code == 201 and reg.json()["base_url"] is None
+    healed = api.client.post("/plugins/xgpu-legacy/health-check", headers=root)
+    assert healed.status_code == 200
+    assert healed.json()["base_url"] == "http://xgpu-plugin-legacy:8000"
+    assert healed.json()["health_status"] == "HEALTHY"
