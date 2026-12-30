@@ -417,6 +417,50 @@ def _save_final_artifacts(model, tokenizer, metrics: dict, hf_staging_dir: str) 
     _distributed_barrier()
 
 
+def _torch_supports_trainer_pt_resume() -> bool:
+    """Transformers >= 4.49 requires torch >= 2.6 to call torch.load on optimizer.pt (CVE-2025-32434)."""
+    raw = str(getattr(torch, "__version__", "0.0")).split("+", 1)[0]
+    parts = raw.split(".")
+    try:
+        return (int(parts[0]), int(parts[1])) >= (2, 6)
+    except (IndexError, ValueError):
+        return False
+
+
+def _resume_lora_from_safetensors(model, resume_path: str, common_kwargs: dict) -> dict[str, float | int]:
+    """Resume LoRA adapter weights via safetensors + JSON trainer_state without calling torch.load (torch 2.5.x)."""
+    from peft import set_peft_model_state_dict
+    from safetensors.torch import load_file
+
+    adapter_file = os.path.join(resume_path, "adapter_model.safetensors")
+    if not os.path.isfile(adapter_file):
+        raise RuntimeError(f"Safetensors resume requested but {adapter_file} is missing")
+    state_dict = load_file(adapter_file, device="cpu")
+    set_peft_model_state_dict(model, state_dict)
+
+    prior_step, prior_epoch = 0, 0.0
+    state_path = os.path.join(resume_path, "trainer_state.json")
+    if os.path.isfile(state_path):
+        with open(state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        prior_step = int(state.get("global_step") or 0)
+        prior_epoch = float(state.get("epoch") or 0.0)
+
+    total_epochs = float(common_kwargs.get("num_train_epochs", args["epochs"]))
+    remaining_epochs = max(0.0, total_epochs - prior_epoch)
+    if remaining_epochs <= 1e-3:
+        common_kwargs["max_steps"] = 1
+    else:
+        common_kwargs["num_train_epochs"] = remaining_epochs
+    if is_main_process():
+        print(
+            f"Resumed LoRA weights via safetensors from {resume_path} "
+            f"(prior_step={prior_step}, prior_epoch={prior_epoch:.2f}, remaining_epochs={remaining_epochs:.2f})",
+            flush=True,
+        )
+    return {"resumed_from_step": prior_step, "resumed_from_epoch": round(prior_epoch, 4)}
+
+
 def main():
     target = device()
     compute_dtype, bf16, fp16 = select_precision(target)
@@ -447,6 +491,12 @@ def main():
     common_kwargs = _common_training_kwargs(
         hf_staging_dir=hf_staging_dir, target=target, bf16=bf16, fp16=fp16, has_eval=has_eval, policy=policy
     )
+    resume_meta: dict[str, float | int] = {}
+    trainer_resume_path = resume_path
+    if resume_path and not _torch_supports_trainer_pt_resume():
+        resume_meta = _resume_lora_from_safetensors(model, resume_path, common_kwargs)
+        resume_meta["resumed_from_generation"] = prior_gen
+        trainer_resume_path = None
     graceful_stop = GracefulStopCallback(os.environ.get("XGPU_STOP_FILE"))
     graceful_stop.install_signal_handlers()
     callbacks = [
@@ -468,7 +518,7 @@ def main():
             callbacks=callbacks,
         )
 
-    outcome = trainer.train(resume_from_checkpoint=resume_path)
+    outcome = trainer.train(resume_from_checkpoint=trainer_resume_path)
     if graceful_stop.triggered:
         if is_main_process():
             print("Graceful stop completed after emergency checkpoint commit", flush=True)
@@ -476,9 +526,10 @@ def main():
 
     metrics = {
         "train_loss": outcome.training_loss,
-        "steps": outcome.global_step,
+        "steps": outcome.global_step + int(resume_meta.get("resumed_from_step", 0)),
         "train_examples": len(train_pairs) if objective == "dpo" else len(train),
         "eval_examples": len(eval_pairs) if objective == "dpo" else (len(evaluation) if evaluation else 0),
+        **resume_meta,
     }
     if has_eval:
         metrics["eval_loss"] = trainer.evaluate()["eval_loss"]
