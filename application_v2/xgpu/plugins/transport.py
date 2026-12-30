@@ -21,6 +21,7 @@ class PluginHealthResult:
     status_code: int | None = None
     detail: str | None = None
     version: str | None = None
+    plugin_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class HttpPluginTransport:
                     status_code=resp.status,
                     detail=body.get("status", "ok"),
                     version=body.get("version"),
+                    plugin_id=body.get("plugin_id") if isinstance(body.get("plugin_id"), str) else None,
                 )
         except urllib.error.HTTPError as exc:
             return PluginHealthResult(healthy=False, status_code=exc.code, detail=exc.read().decode("utf-8", "replace")[:300])

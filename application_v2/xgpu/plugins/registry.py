@@ -11,6 +11,9 @@ Key invariants:
 
 from __future__ import annotations
 
+import json
+import os
+import re
 from datetime import datetime
 from typing import Any
 
@@ -302,6 +305,78 @@ def disable_plugin(
     return row, disabled_cascade
 
 
+_SAFE_HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def _configured_service_urls() -> dict[str, str]:
+    """Parse optional XGPU_PLUGIN_SERVICE_URLS (JSON object or comma-separated `id=url` pairs)."""
+    raw = (os.getenv("XGPU_PLUGIN_SERVICE_URLS") or "").strip()
+    if not raw:
+        return {}
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return {str(k).strip(): str(v).strip() for k, v in parsed.items() if k and v}
+        except ValueError:
+            return {}
+    out: dict[str, str] = {}
+    for pair in raw.split(","):
+        if "=" in pair:
+            k, _, v = pair.partition("=")
+            if k.strip() and v.strip():
+                out[k.strip()] = v.strip()
+    return out
+
+
+def _candidate_service_urls(plugin_id: str, source_repo: str | None) -> list[str]:
+    """Build strictly allowlisted internal service URL candidates (Docker Compose :8000 / K8s :80)."""
+    hosts: list[str] = []
+    if source_repo:
+        repo_name = source_repo.rstrip("/").rsplit("/", 1)[-1].lower()
+        if _SAFE_HOST_RE.fullmatch(repo_name):
+            hosts.append(repo_name)
+    pid_norm = plugin_id.strip().lower()
+    if _SAFE_HOST_RE.fullmatch(pid_norm):
+        short = pid_norm.removeprefix("xgpu-")
+        for candidate_host in (f"xgpu-plugin-{short}", pid_norm):
+            if _SAFE_HOST_RE.fullmatch(candidate_host) and candidate_host not in hosts:
+                hosts.append(candidate_host)
+    urls: list[str] = []
+    for host in hosts:
+        for port in (8000, 80):
+            url = f"http://{host}" if port == 80 else f"http://{host}:{port}"
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
+def discover_plugin_base_url(
+    plugin_id: str,
+    source_repo: str | None,
+    transport: PluginTransport,
+    *,
+    timeout_seconds: float = 1.2,
+) -> str | None:
+    """Safely discover a running in-cluster/Docker Compose plugin service URL by verifying `/health`.
+
+    Only probes strictly allowlisted internal service names derived from ``source_repo`` / ``plugin_id``
+    (or explicit ``XGPU_PLUGIN_SERVICE_URLS``), and requires the responding ``/health`` payload to
+    report ``plugin_id == plugin_id`` so an unrelated service can never be attached.
+    """
+    explicit = _configured_service_urls().get(plugin_id)
+    if explicit and (explicit.startswith("http://") or explicit.startswith("https://")):
+        res = transport.health_check(explicit, timeout_seconds=timeout_seconds)
+        if res.healthy and res.plugin_id in (None, plugin_id):
+            return explicit.rstrip("/")
+
+    for url in _candidate_service_urls(plugin_id, source_repo):
+        res = transport.health_check(url, timeout_seconds=timeout_seconds)
+        if res.healthy and res.plugin_id == plugin_id:
+            return url
+    return None
+
+
 def check_plugin_health(
     db: Session,
     plugin_id: str,
@@ -315,10 +390,14 @@ def check_plugin_health(
     if row.state == PluginState.DISABLED:
         return row
     if not row.base_url:
-        row.health_status = PluginHealthStatus.HEALTHY
-        row.last_health_check_at = now
-        row.last_error = None
-        return row
+        discovered = discover_plugin_base_url(row.plugin_id, row.source_repo, transport)
+        if discovered:
+            row.base_url = discovered
+        else:
+            row.health_status = PluginHealthStatus.HEALTHY
+            row.last_health_check_at = now
+            row.last_error = None
+            return row
 
     res = transport.health_check(row.base_url)
     row.last_health_check_at = now

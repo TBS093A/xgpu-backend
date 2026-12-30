@@ -26,6 +26,7 @@ from xgpu.plugins.registry import (
     check_dependencies_for_enable,
     check_plugin_health,
     disable_plugin,
+    discover_plugin_base_url,
     enable_plugin,
     find_enabled_dependents,
     get_installation_or_404,
@@ -236,11 +237,19 @@ def _update_available(row: PluginInstallation | None, release: PluginRelease, ve
     return row.source_repo == release.repo and row.source_ref != release.ref
 
 
-def _available_entry(release: PluginRelease, installed: dict[str, PluginInstallation]) -> dict[str, Any]:
+def _available_entry(
+    release: PluginRelease,
+    installed: dict[str, PluginInstallation],
+    transport: PluginTransport | None = None,
+) -> dict[str, Any]:
     manifest = release.manifest
     plugin_id = str(manifest.get("id", ""))
     row = installed.get(plugin_id)
     version = str(manifest.get("version", ""))
+    installed_base_url = row.base_url if row else None
+    detected_base_url = installed_base_url
+    if not detected_base_url and transport is not None and plugin_id:
+        detected_base_url = discover_plugin_base_url(plugin_id, release.repo, transport)
     return {
         "repo": release.repo,
         "ref": release.ref,
@@ -254,6 +263,8 @@ def _available_entry(release: PluginRelease, installed: dict[str, PluginInstalla
         "accent": manifest["ui"].get("accent") if isinstance(manifest.get("ui"), dict) else None,
         "installed_version": row.version if row else None,
         "installed_ref": row.source_ref if row else None,
+        "installed_base_url": installed_base_url,
+        "detected_base_url": detected_base_url,
         "state": row.state if row else None,
         "update_available": _update_available(row, release, version),
     }
@@ -264,6 +275,7 @@ def api_available_plugins(
     principal: Principal = Depends(require_principal()),
     db: Session = Depends(get_db),
     source: PluginSource = Depends(get_plugin_source),
+    transport: PluginTransport = Depends(get_plugin_transport),
 ):
     """Plugins offered for install: the newest release of each GitHub ``xgpu-plugin-*`` repository."""
     _require_admin(principal)
@@ -272,7 +284,7 @@ def api_available_plugins(
     except PluginSourceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     installed = {row.plugin_id: row for row in db.query(PluginInstallation).all()}
-    return {"items": [_available_entry(release, installed) for release in releases]}
+    return {"items": [_available_entry(release, installed, transport) for release in releases]}
 
 
 @router.post("/install", response_model=PluginInstallationResponse, status_code=201)
@@ -281,6 +293,7 @@ def api_install_plugin(
     principal: Principal = Depends(require_principal()),
     db: Session = Depends(get_db),
     source: PluginSource = Depends(get_plugin_source),
+    transport: PluginTransport = Depends(get_plugin_transport),
 ):
     """Register (or upgrade to) the manifest of an offered GitHub plugin release."""
     _require_admin(principal)
@@ -288,13 +301,21 @@ def api_install_plugin(
         release = source.release(data.repo, data.ref)
     except PluginSourceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    plugin_id = str(release.manifest.get("id", ""))
+    resolved_base_url = (data.base_url or "").strip() or None
+    if resolved_base_url is None and plugin_id:
+        existing = db.query(PluginInstallation).filter(PluginInstallation.plugin_id == plugin_id).first()
+        if existing is None or not existing.base_url:
+            resolved_base_url = discover_plugin_base_url(plugin_id, release.repo, transport)
     row = register_plugin(
         db,
         release.manifest,
-        base_url=data.base_url,
+        base_url=resolved_base_url,
         actor=(principal.kind.value, str(principal.actor_id)),
         source=(release.repo, release.ref),
     )
+    if row.base_url:
+        check_plugin_health(db, row.plugin_id, transport)
     db.commit()
     db.refresh(row)
     return _to_plugin_response(db, row)
