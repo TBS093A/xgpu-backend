@@ -18,8 +18,11 @@ from xgpu.jobs.domain import ATTEMPT_ACTIVE
 from xgpu.jobs.models import Attempt, Job, Task
 
 _RELEASE_CACHE_TTL = 600.0
+_RELEASE_ERROR_TTL = 30.0
 _release_lock = threading.Lock()
+# (expires_at, tag, commit_sha)
 _release_cache: tuple[float, str | None, str | None] | None = None
+_desktop_release_cache: tuple[float, str | None] | None = None
 _SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
 
@@ -50,6 +53,20 @@ def is_newer_agent_version(current: str | None, latest: str | None, latest_sha: 
     return False
 
 
+def is_newer_desktop_version(current: str | None, latest: str | None) -> bool:
+    """Return True iff the node reports a desktop version and ``latest`` is strictly newer."""
+    if not latest:
+        return False
+    cur = (current or "").strip()
+    if not cur:
+        return False
+    cur_t = parse_semver(cur)
+    lat_t = parse_semver(latest)
+    if cur_t is not None and lat_t is not None:
+        return lat_t > cur_t
+    return False
+
+
 def _github_get_json(url: str, token: str | None) -> dict:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "xgpu-backend"}
     if token:
@@ -69,15 +86,18 @@ def get_latest_agent_release() -> tuple[str | None, str | None]:
         return None, None
     now = time.monotonic()
     with _release_lock:
-        if _release_cache is not None and now - _release_cache[0] < _RELEASE_CACHE_TTL:
-            return _release_cache[1], _release_cache[2]
+        cached = _release_cache
+        if cached is not None and now < cached[0]:
+            return cached[1], cached[2]
     tag: str | None = None
     commit_sha: str | None = None
+    ok = False
     try:
         data = _github_get_json("https://api.github.com/repos/TBS093A/xgpu-agent/releases/latest", settings.github_token)
         raw_tag = str(data.get("tag_name") or "").strip()
         if raw_tag:
             tag = raw_tag
+            ok = True
             try:
                 commit_data = _github_get_json(
                     f"https://api.github.com/repos/TBS093A/xgpu-agent/commits/{raw_tag}",
@@ -92,8 +112,47 @@ def get_latest_agent_release() -> tuple[str | None, str | None]:
         tag = None
         commit_sha = None
     with _release_lock:
-        _release_cache = (now, tag, commit_sha)
+        if ok:
+            _release_cache = (now + _RELEASE_CACHE_TTL, tag, commit_sha)
+        else:
+            prev_tag = cached[1] if cached is not None else None
+            prev_sha = cached[2] if cached is not None else None
+            _release_cache = (now + _RELEASE_ERROR_TTL, prev_tag, prev_sha)
+            return prev_tag, prev_sha
     return tag, commit_sha
+
+
+def get_latest_desktop_version() -> str | None:
+    """Return latest published XGPU Desktop release tag (10-min cache, 30s negative retry)."""
+    global _desktop_release_cache
+    settings = get_settings()
+    if settings.latest_desktop_version:
+        return settings.latest_desktop_version.strip()
+    if settings.storage_backend == "fake":
+        return None
+    now = time.monotonic()
+    with _release_lock:
+        cached = _desktop_release_cache
+        if cached is not None and now < cached[0]:
+            return cached[1]
+    tag: str | None = None
+    ok = False
+    try:
+        data = _github_get_json("https://api.github.com/repos/TBS093A/xgpu-desktop/releases/latest", settings.github_token)
+        raw_tag = str(data.get("tag_name") or "").strip()
+        if raw_tag:
+            tag = raw_tag
+            ok = True
+    except Exception:
+        tag = None
+    with _release_lock:
+        if ok:
+            _desktop_release_cache = (now + _RELEASE_CACHE_TTL, tag)
+        else:
+            prev_tag = cached[1] if cached is not None else None
+            _desktop_release_cache = (now + _RELEASE_ERROR_TTL, prev_tag)
+            return prev_tag
+    return tag
 
 
 def get_latest_agent_version() -> str | None:
@@ -135,12 +194,15 @@ def active_workloads(db: Session, server_ids: Iterable[int]) -> dict[int, list[A
 def present_servers(db: Session, servers: list[Server]) -> list[ServerResponseSchema]:
     workloads = active_workloads(db, (server.id for server in servers))
     latest, latest_sha = get_latest_agent_release()
+    latest_desktop = get_latest_desktop_version()
     return [
         ServerResponseSchema.model_validate(server).model_copy(
             update={
                 "active_workloads": workloads[server.id],
                 "latest_agent_version": latest,
                 "update_available": is_newer_agent_version(server.agent_version, latest, latest_sha=latest_sha),
+                "latest_desktop_version": latest_desktop,
+                "desktop_update_available": is_newer_desktop_version(server.desktop_version, latest_desktop),
             }
         )
         for server in servers

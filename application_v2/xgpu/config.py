@@ -104,6 +104,7 @@ class Settings:
         default_factory=lambda: _float("XGPU_AUTO_CLEANUP_INTERVAL_SECONDS", 3600.0)
     )
     latest_agent_version: str | None = field(default_factory=lambda: os.getenv("XGPU_LATEST_AGENT_VERSION") or None)
+    latest_desktop_version: str | None = field(default_factory=lambda: os.getenv("XGPU_LATEST_DESKTOP_VERSION") or None)
     presign_seconds: int = field(default_factory=lambda: _int("XGPU_PRESIGN_SECONDS", 6 * 3600))
 
     database_url: str = field(default_factory=_database_url)

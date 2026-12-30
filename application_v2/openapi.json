@@ -360,6 +360,18 @@
       ],
       "title": "Cpu"
      },
+     "desktop_version": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Desktop Version"
+     },
      "gpu": {
       "anyOf": [
        {
@@ -9272,7 +9284,8 @@
        "docker_image",
        "verify_tools",
        "install_tools",
-       "agent_upgrade"
+       "agent_upgrade",
+       "desktop_upgrade"
       ],
       "title": "Kind",
       "type": "string"
@@ -9556,6 +9569,22 @@
       "title": "Description",
       "type": "string"
      },
+     "desktop_update_available": {
+      "default": false,
+      "title": "Desktop Update Available",
+      "type": "boolean"
+     },
+     "desktop_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Desktop Version"
+     },
      "drain_deadline_at": {
       "anyOf": [
        {
@@ -9683,6 +9712,17 @@
        }
       ],
       "title": "Latest Agent Version"
+     },
+     "latest_desktop_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latest Desktop Version"
      },
      "lifecycle_reason": {
       "anyOf": [
@@ -10197,6 +10237,22 @@
       "title": "Description",
       "type": "string"
      },
+     "desktop_update_available": {
+      "default": false,
+      "title": "Desktop Update Available",
+      "type": "boolean"
+     },
+     "desktop_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Desktop Version"
+     },
      "drain_deadline_at": {
       "anyOf": [
        {
@@ -10324,6 +10380,17 @@
        }
       ],
       "title": "Latest Agent Version"
+     },
+     "latest_desktop_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latest Desktop Version"
      },
      "lifecycle_reason": {
       "anyOf": [

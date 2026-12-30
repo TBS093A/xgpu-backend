@@ -56,8 +56,9 @@ class AgentSelfSchema(BaseModel):
     address: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9.:-]*$")
     # auto-discovered active non-loopback IPv4 interfaces reported by the agent
     network_interfaces: list[dict[str, Any]] | None = None
-    # the agent's build (release version or commit) and runner; older agents send neither
+    # the agent's build (release version or commit), optional XGPU Desktop version, and runner
     agent_version: str | None = Field(default=None, max_length=64)
+    desktop_version: str | None = Field(default=None, max_length=64)
     runner: str | None = Field(default=None, max_length=16)
 
 
@@ -141,6 +142,7 @@ def update_self(
         server.labels = data.labels
     # set every registration: an agent too old to say stays visibly unknown, not a stale version
     server.agent_version = data.agent_version
+    server.desktop_version = data.desktop_version
     server.agent_runner = data.runner
     _mark_alive(server, utcnow())
     emit(db, server_topic(server.id), "server.online", server_id=server.id)

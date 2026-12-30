@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from xgpu.catalog.storage_stats import invalidate_storage_cache, run_auto_retention_pass
 from xgpu.clock import utcnow
-from xgpu.compute.live import is_newer_agent_version
+from xgpu.compute.live import is_newer_agent_version, is_newer_desktop_version
 from xgpu.db import unit_of_work
 from xgpu.notifications.service import format_webhook_payload, sign_payload
 
@@ -40,6 +40,53 @@ def test_agent_upgrade_and_colmap_provisioning(client, api, monkeypatch):
     )
     assert col.status_code == 200, col.text
     assert col.json()["spec"] == {"tools": ["colmap"]}
+
+    # Queue desktop_upgrade provision and verify desktop_version tracking + update availability
+    assert is_newer_desktop_version(None, "v0.9.0") is False
+    assert is_newer_desktop_version("0.8.0", "v0.9.0") is True
+    assert is_newer_desktop_version("0.9.0", "v0.9.0") is False
+
+    reg = client.put(
+        "/agent/v1/self",
+        headers=srv["agent"],
+        json={
+            "capabilities": ["inference-server"],
+            "agent_version": "v0.20.0",
+            "desktop_version": "0.8.0",
+            "runner": "native",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+
+    monkeypatch.setattr("xgpu.compute.live.get_latest_agent_release", lambda: ("v0.20.0", None))
+    monkeypatch.setattr("xgpu.compute.live.get_latest_desktop_version", lambda: "v0.9.0")
+    details = client.get(f"/servers/{srv['id']}", headers=alice)
+    assert details.status_code == 200, details.text
+    body = details.json()
+    assert body["agent_version"] == "v0.20.0"
+    assert body["update_available"] is False
+    assert body["desktop_version"] == "0.8.0"
+    assert body["latest_desktop_version"] == "v0.9.0"
+    assert body["desktop_update_available"] is True
+
+    desk_upg = client.post(
+        f"/servers/{srv['id']}/provisions",
+        headers=alice,
+        json={"kind": "desktop_upgrade", "version": "v0.9.0"},
+    )
+    assert desk_upg.status_code == 200, desk_upg.text
+    assert desk_upg.json()["kind"] == "desktop_upgrade"
+    assert desk_upg.json()["spec"] == {"version": "v0.9.0"}
+
+    # Heartbeat delivers desktop_upgrade directive to agent
+    hb = client.post(
+        "/agent/v1/heartbeat",
+        headers=srv["agent"],
+        json={"running_attempt_ids": []},
+    )
+    assert hb.status_code == 200, hb.text
+    kinds = [p["kind"] for p in hb.json().get("provisions", [])]
+    assert "desktop_upgrade" in kinds
 
 
 def test_webhooks_crud_ssrf_guard_and_formatting(client, api, monkeypatch):
