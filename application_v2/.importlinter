@@ -22,6 +22,11 @@ ignore_imports =
     # --- the API layer: routers, FastAPI dependencies and the app factory ---
     xgpu.app -> fastapi
     xgpu.*.api -> fastapi
+    xgpu.catalog.api_datasets -> fastapi
+    xgpu.endpoints.api_agent -> fastapi
+    xgpu.endpoints.api_helpers -> fastapi
+    xgpu.endpoints.api_openai -> fastapi
+    xgpu.experiments.api_registry -> fastapi
     xgpu.compute.import_api -> fastapi
     xgpu.compute.pools_api -> fastapi
     xgpu.quotas_api -> fastapi
