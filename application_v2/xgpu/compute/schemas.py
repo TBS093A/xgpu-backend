@@ -201,6 +201,9 @@ class ServerResponseSchema(BaseModel):
     agent_version: str | None = None
     latest_agent_version: str | None = None
     update_available: bool = False
+    desktop_version: str | None = None
+    latest_desktop_version: str | None = None
+    desktop_update_available: bool = False
     agent_runner: str | None = None
     # live: the agent's latest heartbeat sample (cpu_percent, ram_percent, gpus[] with
     # utilization, memory_used, temperature_c) and the attempts the node holds now
@@ -305,7 +308,14 @@ class ServerVerificationRecordSchema(BaseModel):
 class ServerProvisionCreateSchema(BaseModel):
     """Request to remotely install/pre-warm a runtime, host tools, pull an image, verify tools, or upgrade the agent."""
 
-    kind: Literal["python_runtime", "docker_image", "verify_tools", "install_tools", "agent_upgrade"] = "python_runtime"
+    kind: Literal[
+        "python_runtime",
+        "docker_image",
+        "verify_tools",
+        "install_tools",
+        "agent_upgrade",
+        "desktop_upgrade",
+    ] = "python_runtime"
     preset: Literal["ai-default", "custom"] | None = Field(
         default="ai-default",
         description="For python_runtime: 'ai-default' includes torch + AI_PACKAGES, 'custom' installs only packages",

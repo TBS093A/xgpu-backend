@@ -171,6 +171,8 @@ def _build_provision_spec(
         return {"tools": _validate_install_tools(tools)}
     if kind == "agent_upgrade":
         return {"version": _validate_agent_version(version)}
+    if kind == "desktop_upgrade":
+        return {"version": _validate_agent_version(version)}
     raise InvalidInputError(f"Unsupported provision kind {kind!r}")
 
 

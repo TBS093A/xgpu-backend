@@ -139,8 +139,9 @@ class Server(Base):
     preferred_subnet = Column(String(64), nullable=True)
     last_heartbeat_at = Column(DateTime, nullable=True, index=True)
     last_metrics = Column(JSON, nullable=True)
-    # What the node's agent reported on registration: its build version and runner (docker | native)
+    # What the node's agent reported on registration: its build version, XGPU Desktop version (if supervised), and runner
     agent_version = Column(String(64), nullable=True)
+    desktop_version = Column(String(64), nullable=True)
     agent_runner = Column(String(16), nullable=True)
 
     # Result verification: checks of this node's output that agreed / disagreed with another node.
