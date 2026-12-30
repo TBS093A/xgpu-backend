@@ -9,7 +9,7 @@ alembic==1.13.2
 bcrypt==5.1.0  # used directly; passlib (unmaintained, imports `crypt`, gone in Python 3.13) removed
 PyJWT==2.15.1  # replaced python-jose (unfixed CRITICAL CVE-2026-85394, rsa/ecdsa/pyasn1 baggage)
 python-multipart==0.0.34  # 0.0.5 had five HIGH CVEs (fixed by 0.0.30)
-prometheus_client==0.21.1
+prometheus_client==0.27.0
 requests==2.31.0
 pretty-errors==1.2.25
 minio==7.2.5
