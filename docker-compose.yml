@@ -61,7 +61,7 @@ services:
     restart: unless-stopped
 
   backend:
-    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.63.0}
+    image: ghcr.io/tbs093a/xgpu-backend:${XGPU_BACKEND_TAG:-0.96.0}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.25.0}
+    image: ghcr.io/tbs093a/xgpu-frontend:${XGPU_FRONTEND_TAG:-0.52.0}
     depends_on: [backend]
     environment:
       XGPU_BACKEND_UPSTREAM: http://backend:9090
@@ -127,7 +127,7 @@ services:
   # Install each in the UI (Plugins -> Available on GitHub) with its service URL, e.g.
   # http://xgpu-plugin-infra:8000.
   xgpu-plugin-infra:
-    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-0.13.0}
+    image: ghcr.io/tbs093a/xgpu-plugin-infra:${XGPU_PLUGIN_INFRA_TAG:-0.14.0}
     profiles: [plugins]
     environment:
       <<: *plugin-env
@@ -141,20 +141,32 @@ services:
     restart: unless-stopped
 
   xgpu-plugin-harness:
-    image: ghcr.io/tbs093a/xgpu-plugin-harness:${XGPU_PLUGIN_HARNESS_TAG:-0.5.1}
-    profiles: [plugins]
-    environment: *plugin-env
-    restart: unless-stopped
-
-  xgpu-plugin-artex:
-    image: ghcr.io/tbs093a/xgpu-plugin-artex:${XGPU_PLUGIN_ARTEX_TAG:-0.5.1}
+    image: ghcr.io/tbs093a/xgpu-plugin-harness:${XGPU_PLUGIN_HARNESS_TAG:-0.9.0}
     profiles: [plugins]
     environment:
       <<: *plugin-env
+      XGPU_CORE_URL: http://backend:9090
+      XGPU_HARNESS_DB_PATH: /data/harness.db
+      XGPU_HARNESS_WORKSPACES_DIR: /data/missions
+    volumes:
+      - plugin-harness:/data
+    restart: unless-stopped
+
+  xgpu-plugin-artex:
+    image: ghcr.io/tbs093a/xgpu-plugin-artex:${XGPU_PLUGIN_ARTEX_TAG:-0.9.0}
+    profiles: [plugins]
+    environment:
+      <<: *plugin-env
+      XGPU_CORE_URL: http://backend:9090
+      XGPU_ARTEX_DB_PATH: /data/artex.db
       XGPU_ARTEX_EMITTER_SECRET: ${XGPU_ARTEX_EMITTER_SECRET:-}  # required: openssl rand -hex 32
+    volumes:
+      - plugin-artex:/data
     restart: unless-stopped
 
 volumes:
   postgres:
   minio:
   plugin-infra:
+  plugin-harness:
+  plugin-artex:

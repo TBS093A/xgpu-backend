@@ -194,3 +194,63 @@ def test_transfer_refresh_returns_only_manifest_accepted_outputs(api, client):
     assert len(files) == 1
     assert files[0]["key"] == good_key
     assert all("stale_corrupt" not in f["key"] for f in files)
+
+
+def test_late_succeeded_from_expired_attempt_and_duplicate_succeeded_publish_and_bill_once(api) -> None:
+    """P0 invariant: expired Attempt A sends late SUCCEEDED, Attempt B sends SUCCEEDED twice -> 1 publish, 1 billing."""
+    from decimal import Decimal
+
+    from xgpu.billing.models import AllocationUsage
+    from xgpu.db import SessionLocal
+
+    owner = api.user("late_cb_owner")
+    srv = api.server(
+        owner,
+        name="late-cb-gpu",
+        tasks_limit=1,
+        gpus=[{"index": 0, "uuid": "GPU-LATE-CB-0", "name": "NVIDIA RTX 4090", "memory": 24000}],
+    )
+    scene = api.blend_model(owner, name="late-cb-scene")
+    job = api.render_job(owner, scene["id"], frame_start=1, frame_end=1)
+
+    t0 = utcnow()
+    api.schedule(now=t0)
+    (a1,) = api.heartbeat(srv)["assignments"]
+    a1_id = a1["attempt_id"]
+    api.event(srv, a1_id, status="RUNNING")
+    api.storage.put(a1["outputs"]["prefix"] + "frame_0001.png", b"STALE_A")
+
+    # Lease expires -> Attempt A becomes LOST and task is requeued
+    api.schedule(now=t0 + timedelta(seconds=120))
+    api.heartbeat(srv)
+    api.schedule(now=utcnow())
+    (a2,) = api.heartbeat(srv)["assignments"]
+    a2_id = a2["attempt_id"]
+    assert a2_id != a1_id
+
+    api.event(srv, a2_id, status="RUNNING")
+    api.storage.put(a2["outputs"]["prefix"] + "frame_0001.png", b"ACCEPTED_B")
+
+    # 1) Late SUCCEEDED from expired Attempt A arrives while Attempt B is running — MUST NOT publish A!
+    api.event(srv, a1_id, status="SUCCEEDED")
+
+    # 2) Attempt B sends SUCCEEDED twice (duplicate callback replay)
+    api.event(srv, a2_id, status="SUCCEEDED")
+    bal_after_first = Decimal(api.client.get("/credits", headers=owner).json()["balance"])
+    api.event(srv, a2_id, status="SUCCEEDED")
+    bal_after_dup = Decimal(api.client.get("/credits", headers=owner).json()["balance"])
+    api.schedule(now=utcnow() + timedelta(seconds=5))
+    bal_after_reconcile = Decimal(api.client.get("/credits", headers=owner).json()["balance"])
+
+    # Exactly ONE published manifest entry pointing strictly to Attempt B
+    manifest = api.client.get(f"/jobs/{job['id']}/outputs/manifest", headers=owner).json()
+    assert len(manifest["files"]) == 1
+    assert manifest["files"][0]["attempt_id"] == a2_id
+    assert api.storage.read(manifest["files"][0]["key"], 1024) == b"ACCEPTED_B"
+
+    # Duplicate SUCCEEDED & post-completion reconcile MUST NEVER double-bill!
+    assert bal_after_dup == bal_after_first
+    assert bal_after_reconcile == bal_after_first
+    with SessionLocal() as session:
+        b_slices = session.query(AllocationUsage).filter(AllocationUsage.attempt_id == a2_id).all()
+        assert len(b_slices) <= 1

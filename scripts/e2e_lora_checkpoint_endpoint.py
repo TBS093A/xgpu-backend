@@ -104,15 +104,9 @@ def _authenticate(base_url: str, email: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="XGPU E2E: Catalog -> LoRA -> Interrupt -> Resume -> Endpoint Invoke")
-    parser.add_argument(
-        "--base-url",
-        "--backend-url",
-        dest="base_url",
-        default="http://127.0.0.1:8000",
-        help="XGPU backend API URL",
-    )
+    parser.add_argument("--base-url", "--backend-url", dest="base_url", default="http://127.0.0.1:8000")
     parser.add_argument("--email", "--username", dest="email", default="e2e@xgpu.local")
     parser.add_argument("--password", default="XgpuE2ePass!2026")
     parser.add_argument("--model-dir", type=Path, required=True, help="Local directory with base HF model files")
@@ -126,13 +120,125 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--interrupt-cmd",
         default="",
-        help="Optional shell command to kill/restart the worker mid-training once progress > 0.25",
+        help="Optional shell command to kill/restart the worker mid-training once checkpoint or progress >= 0.25",
     )
     args = parser.parse_args(argv)
     device = args.device.upper()
     if device not in ("CUDA", "CPU"):
         raise SystemExit(f"Unsupported --device {args.device!r}; expected CUDA or CPU")
     args.device = device
+    return args
+
+
+def _run_interrupt_cmd(cmd: str) -> None:
+    import subprocess
+
+    print(f"      [INTERRUPT] Running worker fault injection: {cmd}")
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Worker interrupt command failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}"
+        )
+
+
+def _inspect_lora_attempts(state: dict) -> tuple[list[dict], bool, int]:
+    tasks = state.get("tasks") or []
+    attempts = [att for t in tasks for att in (t.get("attempts") or [])]
+    has_lost = any(a.get("status") == "LOST" for a in attempts)
+    ckpt_gen = max((int(t.get("checkpoint_generation") or 0) for t in tasks), default=0)
+    return attempts, has_lost, ckpt_gen
+
+
+def _wait_for_lora_job(
+    base: str,
+    headers: dict[str, str],
+    job_id: str,
+    *,
+    interrupt_cmd: str,
+    poll_seconds: float,
+    deadline: float,
+) -> dict:
+    interrupted = False
+    saw_lost_attempt = False
+    first_attempt_id: str | None = None
+    resumed_attempt_id: str | None = None
+    checkpoint_generation: int | None = None
+
+    while True:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Timed out waiting for LoRA job {job_id}")
+        _, state = _http("GET", f"{base}/jobs/{job_id}", headers=headers)
+        status, progress = state["status"], state.get("progress", 0.0)
+        attempts, has_lost, ckpt_gen = _inspect_lora_attempts(state)
+        first_attempt_id = first_attempt_id or (str(attempts[0].get("id")) if attempts else None)
+        saw_lost_attempt = saw_lost_attempt or has_lost
+        resumed_attempt_id = str(attempts[-1].get("id")) if len(attempts) >= 2 else resumed_attempt_id
+        checkpoint_generation = ckpt_gen or checkpoint_generation
+        print(f"      status={status} progress={progress:.2f} attempts={len(attempts)} ckpt_gen={checkpoint_generation}")
+
+        if interrupt_cmd and not interrupted and status == "RUNNING" and (checkpoint_generation or progress >= 0.25):
+            _run_interrupt_cmd(interrupt_cmd)
+            interrupted = True
+        if status == "SUCCEEDED":
+            break
+        if status in ("FAILED", "CANCELLED"):
+            raise RuntimeError(f"LoRA job {job_id} ended with {status}: {state}")
+        time.sleep(poll_seconds)
+
+    if interrupt_cmd:
+        if not (interrupted and saw_lost_attempt and resumed_attempt_id and resumed_attempt_id != first_attempt_id):
+            raise RuntimeError(
+                f"LoRA checkpoint resume proof failed: interrupted={interrupted}, saw_lost={saw_lost_attempt}, "
+                f"attempt1={first_attempt_id}, attempt2={resumed_attempt_id}"
+            )
+        print(
+            f"      [VERIFIED RESUME] attempt1={first_attempt_id} (LOST) -> "
+            f"attempt2={resumed_attempt_id} (ckpt_gen={checkpoint_generation})"
+        )
+    return state
+
+
+def _deploy_and_invoke_endpoint(
+    base: str,
+    headers: dict[str, str],
+    *,
+    exported_model_id: int,
+    device: str,
+    prompt: str,
+    poll_seconds: float,
+    deadline: float,
+) -> tuple[int, dict]:
+    _, ep = _http(
+        "POST",
+        f"{base}/endpoints",
+        headers=headers,
+        body={
+            "name": f"e2e-endpoint-{int(time.time())}",
+            "params": {"ai_model_id": exported_model_id, "task": "text-generation", "device": device},
+        },
+    )
+    ep_id = ep["id"]
+    print(f"[6/6] Created endpoint {ep_id}; invoking with prompt={prompt!r} ...")
+    status_code, inv = _http(
+        "POST",
+        f"{base}/endpoints/{ep_id}/invoke",
+        headers=headers,
+        body={"input": {"prompt": prompt}, "wait_seconds": 30},
+        timeout=60,
+    )
+    req_id = inv["id"]
+    while inv.get("status") not in ("DONE", "FAILED"):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Timed out waiting for endpoint request {req_id}")
+        time.sleep(poll_seconds)
+        _, inv = _http("GET", f"{base}/endpoints/{ep_id}/requests/{req_id}", headers=headers)
+    if inv["status"] != "DONE":
+        raise RuntimeError(f"Inference request failed: {inv}")
+    return status_code, inv
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
     base = args.base_url.rstrip("/")
 
     print(f"[1/6] Authenticating against {base} ...")
@@ -142,8 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     _, model = _http("POST", f"{base}/ai/models", headers=headers, body={"name": f"e2e-base-{int(time.time())}"})
     upload_policy = model.get("upload") or {}
     for file_path in sorted(p for p in args.model_dir.rglob("*") if p.is_file()):
-        rel = file_path.relative_to(args.model_dir).as_posix()
-        _upload_presigned_post(upload_policy, rel, file_path.read_bytes())
+        _upload_presigned_post(upload_policy, file_path.relative_to(args.model_dir).as_posix(), file_path.read_bytes())
     print(f"      -> ai_model_id={model['id']}")
 
     print(f"[3/6] Uploading & sealing dataset {args.dataset_file} ...")
@@ -175,56 +280,21 @@ def main(argv: list[str] | None = None) -> int:
     print(f"      -> job_id={job_id}")
 
     deadline = time.monotonic() + args.timeout_seconds
-    interrupted = False
-    while True:
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"Timed out waiting for LoRA job {job_id}")
-        _, state = _http("GET", f"{base}/jobs/{job_id}", headers=headers)
-        status = state["status"]
-        progress = state.get("progress", 0.0)
-        print(f"      status={status} progress={progress:.2f}")
-        if args.interrupt_cmd and not interrupted and status == "RUNNING" and progress >= 0.25:
-            import subprocess
-
-            print(f"      [INTERRUPT] Running worker fault injection: {args.interrupt_cmd}")
-            subprocess.run(args.interrupt_cmd, shell=True, check=False)
-            interrupted = True
-        if status == "SUCCEEDED":
-            break
-        if status in ("FAILED", "CANCELLED"):
-            raise RuntimeError(f"LoRA job {job_id} ended with {status}: {state}")
-        time.sleep(args.poll_seconds)
-
+    state = _wait_for_lora_job(
+        base, headers, job_id, interrupt_cmd=args.interrupt_cmd, poll_seconds=args.poll_seconds, deadline=deadline
+    )
     exported_model_id = state["result"]["ai_model_id"]
     print(f"[5/6] Fine-tuned model exported -> ai_model_id={exported_model_id}, metrics={state['result'].get('metrics')}")
 
-    _, ep = _http(
-        "POST",
-        f"{base}/endpoints",
-        headers=headers,
-        body={
-            "name": f"e2e-endpoint-{int(time.time())}",
-            "params": {"ai_model_id": exported_model_id, "task": "text-generation", "device": args.device},
-        },
+    status_code, inv = _deploy_and_invoke_endpoint(
+        base,
+        headers,
+        exported_model_id=exported_model_id,
+        device=args.device,
+        prompt=args.prompt,
+        poll_seconds=args.poll_seconds,
+        deadline=deadline,
     )
-    ep_id = ep["id"]
-    print(f"[6/6] Created endpoint {ep_id}; invoking with prompt={args.prompt!r} ...")
-    status_code, inv = _http(
-        "POST",
-        f"{base}/endpoints/{ep_id}/invoke",
-        headers=headers,
-        body={"input": {"prompt": args.prompt}, "wait_seconds": 30},
-        timeout=60,
-    )
-    req_id = inv["id"]
-    while inv.get("status") not in ("DONE", "FAILED"):
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"Timed out waiting for endpoint request {req_id}")
-        time.sleep(args.poll_seconds)
-        _, inv = _http("GET", f"{base}/endpoints/{ep_id}/requests/{req_id}", headers=headers)
-
-    if inv["status"] != "DONE":
-        raise RuntimeError(f"Inference request failed: {inv}")
     print(f"SUCCESS (HTTP {status_code}): output={json.dumps(inv['output'], ensure_ascii=False)}")
     return 0
 

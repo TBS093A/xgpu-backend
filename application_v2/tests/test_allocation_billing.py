@@ -140,3 +140,56 @@ def test_one_gpu_job_on_eight_gpu_host_pays_for_one_allocated_gpu_with_versioned
         assert len(snaps) == 1 and snaps[0].rate_card_version == 1
         slices = session.query(AllocationUsage).filter(AllocationUsage.attempt_id == attempt_id).all()
         assert len(slices) == 2
+
+
+def test_billing_decimal_rounding_boundaries_zero_time_monotonicity_and_margin_invariant():
+    """P1 property check: exact ROUND_HALF_UP boundaries, zero/negative duration, monotonicity & charge - payout == margin."""
+    from xgpu.billing.pricing import ResolvedRate
+
+    rate = ResolvedRate(
+        rate_card_id=1,
+        rate_card_version=1,
+        gpu_sku="H100",
+        pool_id=None,
+        user_gpu_hour=Decimal("1.0000"),
+        user_cpu_hour=Decimal("0.1000"),
+        provider_gpu_hour=Decimal("0.8000"),
+        provider_cpu_hour=Decimal("0.0500"),
+    )
+
+    # Zero & negative seconds always yield exact zeros
+    for non_pos in (0, 0.0, -1, -3600):
+        assert compute_slice_amounts(rate, gpu_task=True, allocated_gpus=4, seconds=non_pos) == (
+            Decimal("0.0000"),
+            Decimal("0.0000"),
+            Decimal("0.0000"),
+        )
+
+    # Exact rounding boundary: 0.18s @ $1.0000/hr = 0.00005 -> rounds HALF_UP to 0.0001
+    user_amt, prov_amt, margin = compute_slice_amounts(rate, gpu_task=True, allocated_gpus=1, seconds=0.18)
+    assert user_amt == Decimal("0.0001")
+    assert user_amt - prov_amt == margin
+
+    # Monotonicity across durations & GPU counts + exact Decimal conservation law (charge - payout == margin)
+    for hourly_user, hourly_prov in (
+        (Decimal("0.3333"), Decimal("0.2222")),
+        (Decimal("4.5000"), Decimal("2.7500")),
+        (Decimal("12.9999"), Decimal("9.1234")),
+    ):
+        r = ResolvedRate(
+            rate_card_id=1,
+            rate_card_version=1,
+            gpu_sku="GPU",
+            pool_id=None,
+            user_gpu_hour=hourly_user,
+            user_cpu_hour=Decimal("0.1000"),
+            provider_gpu_hour=hourly_prov,
+            provider_cpu_hour=Decimal("0.0500"),
+        )
+        for gpus in (1, 2, 4, 8):
+            prev_charge = Decimal("0.0000")
+            for secs in (0.18, 1, 7, 37, 180, 900, 3600, 7201):
+                u, p, m = compute_slice_amounts(r, gpu_task=True, allocated_gpus=gpus, seconds=secs)
+                assert u >= prev_charge, f"Non-monotonic charge at gpus={gpus}, secs={secs}"
+                assert u - p == m, f"Margin conservation violated: {u} - {p} != {m}"
+                prev_charge = u
