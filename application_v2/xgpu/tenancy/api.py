@@ -132,9 +132,12 @@ class ServiceAccountResponseSchema(BaseModel):
     model_config = {"from_attributes": True}
 
 
+MAX_TOKEN_SCOPES = 128
+
+
 class TokenCreateSchema(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    scopes: list[str] = Field(min_length=1, max_length=32)
+    scopes: list[str] = Field(min_length=1, max_length=MAX_TOKEN_SCOPES)
     project_id: int | None = None
     ttl_seconds: int | None = Field(default=None, ge=60, le=31_536_000)
 
