@@ -15,6 +15,7 @@ import argparse
 import json
 import math
 import os
+import secrets
 import sys
 import time
 from datetime import timedelta
@@ -34,7 +35,7 @@ def main() -> int:
     parser.add_argument("--passes", type=int, default=10)
     args = parser.parse_args()
 
-    os.environ.setdefault("SECRET_KEY", "bench-secret-at-least-32-bytes-long")
+    os.environ.setdefault("SECRET_KEY", secrets.token_hex(32))
     os.environ.setdefault("XGPU_AUTO_MIGRATE", "false")
     os.environ.setdefault("XGPU_BACKGROUND_LOOPS", "false")
     os.environ.setdefault("XGPU_EVENT_BUS", "memory")

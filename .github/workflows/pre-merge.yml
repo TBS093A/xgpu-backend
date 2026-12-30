@@ -42,7 +42,6 @@ env:
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
   TRIVY_IMAGE: aquasec/trivy:0.75.0
   SEMGREP_IMAGE: semgrep/semgrep:1.102.0
-  OASDIFF_IMAGE: tufin/oasdiff:v1.11.7
 
 jobs:
   ci-policy:
@@ -52,7 +51,7 @@ jobs:
     uses: TBS093A/xgpu-ci/.github/workflows/reusable-secrets.yml@60d1b0b2969682e4a6dcbfc6262967aad2a12921
 
   openapi-compat:
-    name: OpenAPI breaking-change check (oasdiff)
+    name: OpenAPI 3.1 breaking-change check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -60,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: oasdiff breaking against base branch
+      - name: check OpenAPI 3.1 backwards compatibility against base branch
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -72,13 +71,10 @@ jobs:
           git fetch --quiet origin "$BASE_REF"
           git show "origin/$BASE_REF:$APP_DIR/openapi.json" > openapi-base.json
           rc=0
-          docker run --rm -v "$PWD:/specs:ro" "$OASDIFF_IMAGE" breaking \
-            /specs/openapi-base.json "/specs/$APP_DIR/openapi.json" \
-            --fail-on ERR 2>&1 | tee oasdiff.log || rc=$?
+          python3 scripts/check_openapi_compat.py openapi-base.json "$APP_DIR/openapi.json" 2>&1 | tee oasdiff.log || rc=$?
           rm -f openapi-base.json
           detail=$(tail -n 1 oasdiff.log | tr -d '\r')
-          [ -z "$detail" ] && detail="0 breaking OpenAPI changes vs $BASE_REF"
-          python3 ci-gate.py result openapi-compat "$rc" "$detail"
+          python3 ci-gate.py result openapi-compat "$rc" "${detail:-OpenAPI compatibility check}"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
