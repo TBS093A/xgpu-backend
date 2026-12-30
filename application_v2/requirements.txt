@@ -4,7 +4,7 @@ uvicorn==0.24.0.post1
 websockets==12.0  # uvicorn's WebSocket protocol: without it /jobs/{id}/events rejects the upgrade
 pydantic==2.14.4
 psycopg2-binary==2.9.13  # 2.9.7 has no wheels for Python 3.12
-sqlalchemy==2.0.37
+sqlalchemy==2.1.10
 alembic==1.13.2
 bcrypt==5.1.0  # used directly; passlib (unmaintained, imports `crypt`, gone in Python 3.13) removed
 PyJWT==2.15.1  # replaced python-jose (unfixed CRITICAL CVE-2026-85394, rsa/ecdsa/pyasn1 baggage)
