@@ -15,9 +15,16 @@ FINETUNE_SCRIPT = (
 )
 
 
-def _load_finetune_namespace(fake_args: dict, *, cuda_available: bool = True, bf16_supported: bool = False):
+def _load_finetune_namespace(
+    fake_args: dict,
+    *,
+    cuda_available: bool = True,
+    bf16_supported: bool = False,
+    torch_version: str = "2.5.1+cu121",
+):
     """Execute finetune.py helpers with lightweight stubs (no torch/transformers required)."""
     fake_torch = types.ModuleType("torch")
+    fake_torch.__version__ = torch_version
     fake_torch.bfloat16 = "bf16"
     fake_torch.float16 = "fp16"
     fake_torch.float32 = "fp32"
@@ -248,3 +255,60 @@ def test_blender_synthetic_rebases_args_for_native_agents(api):
     assert "_xgpu_rebase" in expr and "XGPU_WORK_ROOT" in expr
     assert args_binding({"out": "/work/out"}).startswith("import json, os")
     assert inline_python_command("pass", {"x": "/work/in"})[:2] == ["python", "-c"]
+
+
+def test_finetune_torch_pt_resume_version_gate():
+    assert _load_finetune_namespace({}, torch_version="2.5.1+cu121")["_torch_supports_trainer_pt_resume"]() is False
+    assert _load_finetune_namespace({}, torch_version="2.5.1")["_torch_supports_trainer_pt_resume"]() is False
+    assert _load_finetune_namespace({}, torch_version="2.6.0")["_torch_supports_trainer_pt_resume"]() is True
+    assert _load_finetune_namespace({}, torch_version="2.7.0+cu124")["_torch_supports_trainer_pt_resume"]() is True
+    assert _load_finetune_namespace({}, torch_version="invalid")["_torch_supports_trainer_pt_resume"]() is False
+
+
+def test_finetune_resume_lora_from_safetensors_loads_adapter_and_adjusts_epochs(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    ns = _load_finetune_namespace({"epochs": 8}, torch_version="2.5.1+cu121")
+    ckpt_dir = tmp_path / "checkpoint-12"
+    ckpt_dir.mkdir()
+
+    loaded: list[tuple[str, str]] = []
+    applied: list[tuple[object, dict]] = []
+
+    fake_peft = types.ModuleType("peft")
+    fake_peft.set_peft_model_state_dict = lambda model, state: applied.append((model, state))
+    fake_st = types.ModuleType("safetensors")
+    fake_st_torch = types.ModuleType("safetensors.torch")
+
+    def _fake_load_file(path: str, device: str = "cpu") -> dict:
+        loaded.append((path, device))
+        return {"lora_A.weight": [1, 2, 3]}
+
+    fake_st_torch.load_file = _fake_load_file
+    monkeypatch.setitem(sys.modules, "peft", fake_peft)
+    monkeypatch.setitem(sys.modules, "safetensors", fake_st)
+    monkeypatch.setitem(sys.modules, "safetensors.torch", fake_st_torch)
+
+    # Missing adapter_model.safetensors fails fast
+    with pytest.raises(RuntimeError, match="adapter_model.safetensors is missing"):
+        ns["_resume_lora_from_safetensors"](object(), str(ckpt_dir), {"num_train_epochs": 8})
+
+    # Normal mid-run resume reduces num_train_epochs by prior_epoch
+    (ckpt_dir / "adapter_model.safetensors").write_bytes(b"fake-st")
+    (ckpt_dir / "trainer_state.json").write_text(json.dumps({"global_step": 12, "epoch": 2.5}), encoding="utf-8")
+    dummy_model = object()
+    kwargs = {"num_train_epochs": 8}
+    meta = ns["_resume_lora_from_safetensors"](dummy_model, str(ckpt_dir), kwargs)
+    assert meta == {"resumed_from_step": 12, "resumed_from_epoch": 2.5}
+    assert kwargs["num_train_epochs"] == pytest.approx(5.5)
+    assert "max_steps" not in kwargs
+    assert loaded == [(str(ckpt_dir / "adapter_model.safetensors"), "cpu")]
+    assert applied == [(dummy_model, {"lora_A.weight": [1, 2, 3]})]
+
+    # When checkpoint already reached or exceeded total epochs, fall back to max_steps=1
+    (ckpt_dir / "trainer_state.json").write_text(json.dumps({"global_step": 40, "epoch": 8.0}), encoding="utf-8")
+    kwargs_done = {"num_train_epochs": 8}
+    meta_done = ns["_resume_lora_from_safetensors"](dummy_model, str(ckpt_dir), kwargs_done)
+    assert meta_done == {"resumed_from_step": 40, "resumed_from_epoch": 8.0}
+    assert kwargs_done["max_steps"] == 1
