@@ -70,7 +70,7 @@ def _validate_pool_assignment(db: Session, user: User, pool_id: int | None) -> N
 def _apply_lifecycle_transition(
     db: Session,
     server: Server,
-    user: User,
+    principal: Principal,
     target: NodeLifecycleState,
     *,
     action: str,
@@ -99,7 +99,7 @@ def _apply_lifecycle_transition(
     )
     record_audit(
         db,
-        actor=("user", str(user.id)),
+        actor=(principal.kind.value, principal.actor_id),
         action=f"server.lifecycle.{action}",
         resource_type="server",
         resource_id=server.id,
@@ -400,15 +400,15 @@ def list_server_verifications(
 def cordon_server(
     server_id: int,
     data: NodeLifecycleReasonSchema = NodeLifecycleReasonSchema(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Block new task placements on this node while allowing running tasks to finish (S05)."""
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         NodeLifecycleState.CORDONED,
         action="cordon",
         reason=data.reason or "cordoned by operator",
@@ -423,15 +423,15 @@ def cordon_server(
 def uncordon_server(
     server_id: int,
     data: NodeLifecycleReasonSchema = NodeLifecycleReasonSchema(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Return a cordoned/maintenance/draining node to SCHEDULABLE; refuses QUARANTINED nodes (S05)."""
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         NodeLifecycleState.SCHEDULABLE,
         action="uncordon",
         reason=data.reason,
@@ -446,12 +446,12 @@ def uncordon_server(
 def drain_server(
     server_id: int,
     data: NodeDrainRequestSchema = NodeDrainRequestSchema(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Cordon node and gracefully checkpoint/evict active attempts within ``grace_seconds`` (S05 + T04)."""
     now = utcnow()
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     reason = data.reason or "node drain"
     remaining = drain_active_attempts(db, server, now, f"node draining: {reason}", data.grace_seconds)
     target = NodeLifecycleState.DRAINING if remaining > 0 else NodeLifecycleState.MAINTENANCE
@@ -459,7 +459,7 @@ def drain_server(
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         target,
         action="drain",
         reason=reason,
@@ -475,15 +475,15 @@ def drain_server(
 def enter_maintenance(
     server_id: int,
     data: NodeLifecycleReasonSchema = NodeLifecycleReasonSchema(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Mark a node in MAINTENANCE state (non-schedulable, S05)."""
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         NodeLifecycleState.MAINTENANCE,
         action="maintenance",
         reason=data.reason or "scheduled maintenance",
@@ -498,18 +498,18 @@ def enter_maintenance(
 def quarantine_server(
     server_id: int,
     data: NodeQuarantineRequestSchema,
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Isolate an unhealthy node into QUARANTINED state; requires explicit manual unquarantine (S05)."""
     now = utcnow()
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     if data.drain_active:
         drain_active_attempts(db, server, now, f"node quarantined: {data.reason}", data.grace_seconds)
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         NodeLifecycleState.QUARANTINED,
         action="quarantine",
         reason=data.reason,
@@ -524,18 +524,18 @@ def quarantine_server(
 def unquarantine_server(
     server_id: int,
     data: NodeUnquarantineRequestSchema = NodeUnquarantineRequestSchema(),
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(require_principal("servers:manage")),
     db: Session = Depends(get_db),
 ):
     """Explicit manual operator unquarantine: moves QUARANTINED -> CORDONED (or SCHEDULABLE if requested, S05)."""
-    server = load_editable(db, current_user, SERVERS, server_id, for_update=True)
+    server = load_editable(db, principal, SERVERS, server_id, for_update=True)
     if server.lifecycle_state != NodeLifecycleState.QUARANTINED:
         raise HTTPException(status_code=409, detail=f"Node is not QUARANTINED (current: {server.lifecycle_state.value})")
     target = NodeLifecycleState.SCHEDULABLE if data.schedulable else NodeLifecycleState.CORDONED
     _apply_lifecycle_transition(
         db,
         server,
-        current_user,
+        principal,
         target,
         action="unquarantine",
         reason=data.reason or "unquarantined by operator",

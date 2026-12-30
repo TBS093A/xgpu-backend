@@ -88,6 +88,34 @@ def test_agent_upgrade_and_colmap_provisioning(client, api, monkeypatch):
     kinds = [p["kind"] for p in hb.json().get("provisions", [])]
     assert "desktop_upgrade" in kinds
 
+    # Controlled agent shutdown -> re-registration automatically returns node to SCHEDULABLE
+    sd = client.post(
+        "/agent/v1/shutdown",
+        headers=srv["agent"],
+        json={"grace_seconds": 30, "reason": "controlled agent shutdown"},
+    )
+    assert sd.status_code == 200, sd.text
+    assert sd.json()["lifecycle_state"] == "MAINTENANCE"
+    re_reg = client.put(
+        "/agent/v1/self",
+        headers=srv["agent"],
+        json={"capabilities": ["inference-server"], "agent_version": "v0.20.0", "runner": "native"},
+    )
+    assert re_reg.status_code == 200, re_reg.text
+    after = client.get(f"/servers/{srv['id']}", headers=alice)
+    assert after.status_code == 200 and after.json()["lifecycle_state"] == "SCHEDULABLE"
+
+    # Scoped PAT with servers:manage can cordon & uncordon a node
+    pat = client.post(
+        "/tokens/pat",
+        headers=alice,
+        json={"name": "ops-lifecycle", "scopes": ["servers:read", "servers:manage"]},
+    )
+    assert pat.status_code in (200, 201), pat.text
+    pat_hdr = {"Authorization": f"Bearer {pat.json()['token']}"}
+    assert client.post(f"/servers/{srv['id']}/cordon", headers=pat_hdr, json={"reason": "test"}).status_code == 200
+    assert client.post(f"/servers/{srv['id']}/uncordon", headers=pat_hdr, json={}).status_code == 200
+
 
 def test_webhooks_crud_ssrf_guard_and_formatting(client, api, monkeypatch):
     alice = api.user("alice_wh")
