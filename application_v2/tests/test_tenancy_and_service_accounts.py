@@ -223,3 +223,38 @@ def test_service_account_and_scoped_pat_enforce_least_privilege_ttl_and_revocati
         rec.expires_at = utcnow() - timedelta(seconds=5)
         session.commit()
     assert api.client.get(f"/jobs/{job_id}", headers={"Authorization": f"Bearer {exp_tok.json()['token']}"}).status_code == 401
+
+
+def test_pat_supports_more_than_32_core_and_plugin_scopes(api) -> None:
+    """Issuing a PAT with all Core + multi-plugin scopes (40+) succeeds up to MAX_TOKEN_SCOPES (128)."""
+    root = api.login("root", "root-password")
+    plugin_scopes = [f"mega:op{i}" for i in range(40)]
+    manifest = {
+        "schema_version": "1",
+        "id": "xgpu-mega-scopes",
+        "name": "Mega Scopes",
+        "version": "1.0.0",
+        "kind": "integration",
+        "core_api_range": ">=2.0.0,<3.0.0",
+        "tool_namespace": "mega",
+        "scopes": plugin_scopes,
+        "operations": [],
+    }
+    reg = api.client.post("/plugins/register", json={"manifest": manifest}, headers=root)
+    assert reg.status_code == 201, reg.text
+    en = api.client.post("/plugins/xgpu-mega-scopes/enable", headers=root)
+    assert en.status_code == 200, en.text
+
+    alice = api.user("scope_alice")
+    many_scopes = ["jobs:read", "jobs:submit", *plugin_scopes]
+    assert len(many_scopes) == 42
+    resp = api.client.post("/tokens/pat", json={"name": "full-platform-pat", "scopes": many_scopes}, headers=alice)
+    assert resp.status_code == 201, resp.text
+    assert len(resp.json()["scopes"]) == 42
+
+    too_many = api.client.post(
+        "/tokens/pat",
+        json={"name": "too-many", "scopes": ["jobs:read"] * 129},
+        headers=alice,
+    )
+    assert too_many.status_code == 422

@@ -12188,7 +12188,7 @@
       "items": {
        "type": "string"
       },
-      "maxItems": 32,
+      "maxItems": 128,
       "minItems": 1,
       "title": "Scopes",
       "type": "array"
