@@ -92,6 +92,29 @@ def _mark_alive(server: Server, now: datetime) -> None:
     server.status = ServerStatus.ONLINE
 
 
+def _restore_after_controlled_shutdown(db: Session, server: Server, now: datetime) -> None:
+    """Return a node to SCHEDULABLE when its agent re-registers after a self-initiated controlled shutdown."""
+    if (
+        server.lifecycle_state not in (NodeLifecycleState.DRAINING, NodeLifecycleState.MAINTENANCE)
+        or (server.lifecycle_reason or "").strip() != "controlled agent shutdown"
+    ):
+        return
+    previous_state = server.lifecycle_state.value
+    server.lifecycle_state = NodeLifecycleState.SCHEDULABLE
+    server.lifecycle_reason = None
+    server.drain_deadline_at = None
+    server.lifecycle_updated_at = now
+    emit(
+        db,
+        server_topic(server.id),
+        "server.lifecycle_changed",
+        server_id=server.id,
+        previous_state=previous_state,
+        lifecycle_state=NodeLifecycleState.SCHEDULABLE.value,
+        reason="agent re-registered after controlled shutdown",
+    )
+
+
 @router.get("/work")
 def node_work_view(
     limit: int = 50,
@@ -144,7 +167,9 @@ def update_self(
     server.agent_version = data.agent_version
     server.desktop_version = data.desktop_version
     server.agent_runner = data.runner
-    _mark_alive(server, utcnow())
+    now = utcnow()
+    _restore_after_controlled_shutdown(db, server, now)
+    _mark_alive(server, now)
     emit(db, server_topic(server.id), "server.online", server_id=server.id)
     db.commit()
     return {
