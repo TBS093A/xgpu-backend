@@ -141,3 +141,19 @@ def test_lora_interrupt_checkpoint_resume_export_and_endpoint_invoke(api, storag
     final = api.client.get(f"/endpoints/{ep['id']}/requests/{req_id}", headers=alice).json()
     assert final["status"] == "DONE"
     assert final["output"] == {"text": "Distributed GPU platform."}
+
+
+def test_finetune_script_contains_safetensors_resume_for_torch_25() -> None:
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "xgpu"
+        / "workloads"
+        / "inference_scripts"
+        / "finetune.py"
+    ).read_text(encoding="utf-8")
+    assert "_torch_supports_trainer_pt_resume" in script
+    assert "_resume_lora_from_safetensors" in script
+    assert "adapter_model.safetensors" in script
+    compile(script, "finetune.py", "exec")
